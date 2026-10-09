@@ -3,11 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { AuditLogViewer } from "@/components/AuditLogViewer";
-import { Loader2 } from "lucide-react";
 import { FloatingSupport } from "@/components/FloatingSupport";
 import { useOrgRole } from "@/hooks/useOrgRole";
 import { APPLE_FONT, card, pageWrap, pageInner, sectionLabel, statValue, detailText, thCell, trRow, tdCell, tableDivider, pillBtn } from "@/lib/appleLayout";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface Organization {
   id: string;
   org_name: string;
@@ -92,7 +92,7 @@ export default function DashboardLogs() {
         </header>
         <div className="flex-1 flex items-center justify-center bg-[#f5f5f7] dark:bg-[#000]">
           <div className="text-center">
-            <Loader2 className="h-6 w-6 animate-spin text-black/40 dark:text-white/40 mx-auto mb-3" />
+            <PremiumSpinner className="h-6 w-6 mx-auto mb-3" />
             <p className="text-[12px] text-black/40">Loading logs...</p>
           </div>
         </div>

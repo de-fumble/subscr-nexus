@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle, ArrowRight, Loader2 } from "lucide-react";
+import { CheckCircle, ArrowRight } from "lucide-react";
 
+import { PremiumLoader } from "@/components/PremiumLoader";
 const SubscriptionCallback = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -23,16 +24,7 @@ const SubscriptionCallback = () => {
 
   if (verifying) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-background via-background to-primary/5 flex items-center justify-center p-4">
-        <Card className="w-full max-w-md">
-          <CardContent className="pt-6">
-            <div className="flex flex-col items-center space-y-4">
-              <Loader2 className="h-12 w-12 animate-spin text-primary" />
-              <p className="text-muted-foreground">Verifying your payment...</p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <PremiumLoader message="Verifying your payment" />
     );
   }
 

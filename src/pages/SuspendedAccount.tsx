@@ -10,6 +10,7 @@ import { Loader2, Ban, Mail, AlertTriangle, Clock, UserX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/useAuth";
 
+import { PremiumLoader } from "@/components/PremiumLoader";
 interface SuspensionInfo {
   type: "platform" | "clocked_out" | "staff_suspended";
   is_suspended?: boolean;
@@ -165,9 +166,7 @@ export default function SuspendedAccount() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
+      <PremiumLoader />
     );
   }
 

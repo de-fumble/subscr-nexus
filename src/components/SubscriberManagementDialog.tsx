@@ -29,6 +29,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface Subscriber {
   id: string;
   email: string;
@@ -133,7 +134,7 @@ export function SubscriberManagementDialog({
 
           {loading ? (
             <div className="flex items-center justify-center py-8">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+              <PremiumSpinner className="h-8 w-8" />
             </div>
           ) : subscribers.length === 0 ? (
             <div className="py-8 text-center text-muted-foreground">

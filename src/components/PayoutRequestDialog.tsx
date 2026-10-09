@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { Loader2, Banknote, Clock, CheckCircle, XCircle } from "lucide-react";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface PayoutRequest {
   id: string;
   amount: number;
@@ -204,7 +205,7 @@ export function PayoutRequestDialog({
               <div className="max-h-48 overflow-y-auto space-y-2">
                 {fetchingRequests ? (
                   <div className="flex justify-center py-4">
-                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                    <PremiumSpinner className="h-5 w-5" />
                   </div>
                 ) : (
                   existingRequests.map((request) => (

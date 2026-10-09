@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CheckCircle2, Circle, ArrowRight, Key, CreditCard, Share2, ExternalLink, Webhook, Copy, Clock, Shield, Loader2, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -47,7 +46,7 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
   const steps = [
     {
       id: 1,
-      title: "Connect Payment Provider",
+      title: "Connect a payment provider",
       description: isRecurraManaged
         ? "Recurra is managing your payment processing. No configuration needed on your end."
         : isRecurraPending
@@ -57,7 +56,7 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
             : "Connect your Paystack account by adding your API keys. If you don't have Paystack API keys, we'll help you collect payments through our system.",
       completed: hasPaymentProvider,
       isPending: isRecurraPending,
-      action: isRecurraManaged ? "Managed by Recurra" : isRecurraPending ? "Pending Approval" : hasPaymentProvider ? "Done" : "Configure Payment",
+      action: isRecurraManaged ? "Managed by Recurra" : isRecurraPending ? "Pending approval" : hasPaymentProvider ? "Done" : "Configure payment",
       icon: isRecurraPending ? Clock : isRecurraManaged ? Shield : Key,
       onClick: () => {
         if (!isRecurraPending && !isRecurraManaged && !hasPaymentProvider) {
@@ -67,7 +66,7 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
     },
     {
       id: 2,
-      title: "Configure Webhook URL (Required)",
+      title: "Configure your webhook URL (required)",
       description: isRecurraManaged
         ? "Webhooks are automatically configured when Recurra manages your payments."
         : hasPaymentProvider
@@ -75,12 +74,12 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
           : (
             <span>
               Copy this unique Webhook URL and paste it into your Paystack Dashboard to enable real-time payment syncing:
-              <code className="block mt-2 p-2 bg-muted rounded text-xs break-all border border-border">{webhookUrl}</code>
+              <code className="mt-2 block break-all rounded-lg border border-slate-200/80 bg-slate-50 p-2.5 text-xs text-slate-700">{webhookUrl}</code>
             </span>
           ),
       completed: hasPaymentProvider || isRecurraManaged,
       isPending: isRecurraPending,
-      action: isRecurraManaged ? "Auto-configured" : "Copy Webhook URL",
+      action: isRecurraManaged ? "Auto-configured" : "Copy webhook URL",
       icon: Webhook,
       onClick: () => {
         if (!isRecurraManaged) {
@@ -91,21 +90,21 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
     },
     {
       id: 3,
-      title: "Create Your First Plan",
+      title: "Create your first plan",
       description: hasPlans
         ? "You have successfully created subscription plans for your customers."
         : isRecurraPending
           ? "Plan creation will be available once the system finishes assigning your secure keys."
           : "Navigate to the Plans section in the sidebar and create your first subscription plan by entering the plan details including name, price, and billing interval.",
       completed: hasPlans,
-      action: "Go to Plans",
+      action: "Go to plans",
       icon: CreditCard,
       onClick: handleCreatePlanClick,
       disabled: !hasPaymentProvider || isRecurraPending, // Disable if keys aren't added OR pending
     },
     {
       id: 4,
-      title: "Share Your Plans Hub",
+      title: "Share your Plans Hub",
       description: hasPlans
         ? "Share your Plans Hub link or QR code with customers to enable them to view and subscribe to your plans. Access this from the Plans page."
         : "Once you've created your first plan, you can share your Plans Hub link or QR code with customers to collect and manage payments.",
@@ -117,179 +116,144 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
     },
   ];
 
+  const panel = "rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]";
+  const enter = (step: number) => ({
+    className: "animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out fill-mode-both",
+    style: { animationDelay: `${step * 70}ms` },
+  });
+
   return (
-    <Card className="glass-card border-0 shadow-2xl mb-8 border-accent/20 overflow-hidden rounded-3xl">
-      <CardHeader className="px-5 sm:px-8 py-4 sm:py-5 bg-muted/40 border-b border-border/50 relative overflow-hidden">
-        {/* Progress background glow */}
-        <div 
-          className="absolute inset-0 bg-accent/5 transition-all duration-1000" 
-          style={{ width: `${progressPercentage}%` }}
-        />
-        
-        <div className="relative flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex flex-col">
-              <CardTitle className="text-lg sm:text-xl font-bold text-foreground">
-                Setup Checklist
-              </CardTitle>
-              <CardDescription className="text-[10px] sm:text-xs text-muted-foreground font-medium uppercase tracking-wider">
-                Getting you ready for business
-              </CardDescription>
-            </div>
+    <div className="min-w-0 space-y-4 sm:space-y-5">
+      {/* Progress summary */}
+      <section
+        style={enter(1).style}
+        className={`relative overflow-hidden rounded-2xl bg-[#011b33] p-5 text-white shadow-lg shadow-slate-900/10 sm:p-7 ${enter(1).className}`}
+      >
+        <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-accent/25 blur-3xl" />
+        <div className="relative flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+          <div>
+            <p className="text-sm font-medium text-white/70">Setup progress</p>
+            <p className="mt-2 text-[2.75rem] leading-none font-semibold tracking-tight tabular-nums sm:mt-3 sm:text-6xl">
+              {Math.round(progressPercentage)}%
+            </p>
           </div>
-          <div className="flex items-center gap-4">
-            <div className="flex flex-col items-end shrink-0">
-              <span className="text-xl sm:text-2xl font-black text-accent tabular-nums leading-none">
-                {Math.round(progressPercentage)}%
-              </span>
-              <span className="text-[8px] sm:text-[10px] uppercase tracking-[0.2em] text-muted-foreground font-bold">
-                Setup Progress
-              </span>
-            </div>
-            <div className="h-8 w-px bg-border/50 hidden sm:block" />
-            <div className="hidden sm:flex flex-col items-start px-3 py-1 bg-accent/10 rounded-lg border border-accent/20">
-              <span className="text-[10px] font-bold text-accent uppercase tracking-widest leading-none">
-                Step {completedSteps} / 4
-              </span>
-              <span className="text-[8px] font-medium text-muted-foreground mt-0.5">
-                Onboarding Progress
-              </span>
-            </div>
-          </div>
+          <p className="pb-1 text-[13px] text-white/60 tabular-nums sm:pb-1.5 sm:text-sm">
+            {completedSteps} of 4 steps complete
+          </p>
         </div>
-        <div className="mt-4 relative">
-          <Progress value={progressPercentage} className="h-1.5 rounded-full bg-accent/10" />
+        <div className="relative mt-5 h-1.5 overflow-hidden rounded-full bg-white/10">
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-1000 ease-out"
+            style={{ width: `${progressPercentage}%` }}
+          />
         </div>
-      </CardHeader>
-      <CardContent className="p-0">
-        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border/40">
-        {steps.map((step, index) => {
-          const Icon = step.icon;
-          const isCompleted = step.completed;
-          const isDisabled = step.disabled;
-          const isPending = step.isPending;
+      </section>
 
-          return (            <div
-              key={step.id}
-              className={cn(
-                "group relative flex gap-4 p-4 sm:p-6 transition-all duration-300",
-                index < 2 && "md:border-b md:border-border/40",
-                isCompleted
-                  ? "bg-green-50/10 dark:bg-green-950/5"
-                  : isPending
-                    ? "bg-amber-50/10 dark:bg-amber-950/5"
-                    : isDisabled
-                      ? "bg-muted/10 opacity-60"
-                      : "hover:bg-accent/[0.02] active:bg-accent/[0.04]"
-              )}
-            >
-              <div className="flex flex-col items-center shrink-0">
-                <div className={cn(
-                  "flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-lg sm:rounded-xl transition-all duration-500 shadow-sm",
-                  isCompleted
-                    ? "bg-green-500/20 text-green-600 dark:text-green-400"
-                    : isPending
-                      ? "bg-amber-500/20 text-amber-600 dark:text-amber-400"
-                      : isDisabled
-                        ? "bg-muted text-muted-foreground/50"
-                        : "bg-accent/10 text-accent group-hover:scale-110 group-hover:shadow-md group-hover:shadow-accent/10"
-                )}>
-                  {isCompleted ? (
-                    <CheckCircle2 className="h-4 w-4 sm:h-6 sm:w-6" />
-                  ) : isPending ? (
-                    <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin" />
-                  ) : (
-                    <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-                  )}
-                </div>
-              </div>
+      {/* Checklist */}
+      <section style={enter(2).style} className={enter(2).className}>
+        <h2 className="mb-3 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Setup checklist</h2>
+        <ol className={`${panel} divide-y divide-slate-100 overflow-hidden`}>
+          {steps.map((step) => {
+            const Icon = step.icon;
+            const isCompleted = step.completed;
+            const isDisabled = step.disabled;
+            const isPending = step.isPending && !isCompleted;
 
-              <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className={cn(
-                    "text-sm sm:text-base font-bold leading-none mb-1.5 tracking-tight",
-                    isCompleted ? "text-green-700 dark:text-green-300"
-                      : isPending ? "text-amber-700 dark:text-amber-300"
-                        : "text-foreground"
-                  )}>
-                    {step.title}
-                  </h3>
-                  <p className="text-[10px] sm:text-xs text-muted-foreground leading-relaxed line-clamp-2">
-                    {step.description}
-                  </p>
-                </div>
-
-                <div className="shrink-0 flex items-center">
-                  <Button
-                    variant={isCompleted ? "ghost" : isPending ? "outline" : "default"}
-                    size="sm"
-                    onClick={step.onClick}
-                    disabled={isDisabled || isCompleted || isPending}
+            return (
+              <li
+                key={step.id}
+                className={cn(
+                  "flex flex-col gap-3.5 px-4 py-4 transition-colors duration-200 sm:flex-row sm:items-center sm:gap-5 sm:px-6 sm:py-5",
+                  isDisabled && !isCompleted && "opacity-60"
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-4">
+                  <span
                     className={cn(
-                      "w-full h-8 sm:h-9 px-4 text-[10px] sm:text-xs font-bold rounded-lg transition-all duration-300",
-                      isCompleted 
-                        ? "text-green-600 hover:text-green-600 bg-transparent cursor-default" 
+                      "flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-full transition-colors duration-300",
+                      isCompleted
+                        ? "bg-accent/10 text-accent"
                         : isPending
-                          ? "text-amber-600 border-amber-300/50 bg-amber-50/50 dark:bg-amber-950/30 cursor-default"
-                          : "bg-accent hover:bg-accent/90 text-accent-foreground shadow-lg shadow-accent/20 hover:shadow-xl hover:shadow-accent/30 hover:scale-[1.01]"
+                          ? "bg-amber-50 text-amber-600"
+                          : "bg-slate-100 text-slate-600"
                     )}
                   >
                     {isCompleted ? (
-                      <span className="flex items-center gap-1.5">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Done
-                      </span>
+                      <CheckCircle2 className="h-5 w-5" />
                     ) : isPending ? (
-                      <span className="flex items-center gap-1.5">
-                        <Clock className="h-3 w-3" />
-                        {step.action}
-                      </span>
+                      <Loader2 className="h-5 w-5 animate-spin" />
                     ) : (
-                      <>
-                        {step.action}
-                        {step.action.includes("Copy") ? <Copy className="h-2.5 w-2.5 sm:h-3 sm:w-3 ml-1.5" /> : <ArrowRight className="h-2.5 w-2.5 sm:h-3 sm:w-3 ml-1.5" />}
-                      </>
+                      <Icon className="h-5 w-5" />
                     )}
-                  </Button>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Step {step.id}</p>
+                    <h3 className="mt-0.5 text-sm font-semibold text-slate-900 sm:text-[15px]">{step.title}</h3>
+                    <div className="mt-1 text-[13px] leading-relaxed text-slate-500 sm:text-sm">{step.description}</div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          );
-        })}
-        </div>
 
-        {hasPlans && orgId && (
-          <div className="p-4 sm:p-6 bg-accent/5 border-t border-accent/10">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:justify-between">
-              <div className="min-w-0 text-center sm:text-left">
-                <p className="text-[10px] font-bold text-foreground mb-1 uppercase tracking-[0.2em] opacity-70">
-                  Your Public Hub
-                </p>
-                <div className="flex items-center justify-center sm:justify-start gap-2 overflow-hidden">
-                  <code className="text-[10px] sm:text-xs bg-muted/70 px-2 py-1 rounded border border-border/50 truncate">
-                    {window.location.origin}/plans-hub/{orgId}
-                  </code>
+                <div className="shrink-0 pl-12 sm:pl-0">
+                  {isCompleted ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Done
+                    </span>
+                  ) : isPending ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700">
+                      <Clock className="h-3.5 w-3.5" />
+                      {step.action}
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      onClick={step.onClick}
+                      disabled={isDisabled}
+                      className="group h-11 sm:h-10 w-full rounded-xl bg-slate-900 px-4 text-[13px] sm:text-xs font-semibold text-white transition-all duration-200 hover:bg-slate-800 active:scale-[0.98] disabled:bg-slate-200 disabled:text-slate-500 disabled:opacity-100 sm:w-auto"
+                    >
+                      {step.action}
+                      {step.action.includes("Copy") ? (
+                        <Copy className="ml-1.5 h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowRight className="ml-1.5 h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                      )}
+                    </Button>
+                  )}
                 </div>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigate("/plans")}
-                className="gap-2 shrink-0 h-9 sm:h-10 px-4 sm:px-6 rounded-lg border-accent/20 hover:bg-accent/10 transition-all duration-300"
-              >
-                <ExternalLink className="h-4 w-4" />
-                View Hub
-              </Button>
-            </div>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      {hasPlans && orgId && (
+        <section
+          style={enter(3).style}
+          className={`${panel} flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 ${enter(3).className}`}
+        >
+          <div className="min-w-0 max-w-full">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Your public hub</p>
+            <code className="mt-1.5 block break-all rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1.5 text-xs leading-relaxed text-slate-700">
+              {window.location.origin}/plans-hub/{orgId}
+            </code>
           </div>
-        )}
-      </CardContent>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate("/plans")}
+            className="h-11 sm:h-10 w-full sm:w-auto shrink-0 gap-2 rounded-xl border-slate-200 px-4 text-[13px] sm:text-xs font-semibold text-slate-900 transition-all duration-200 hover:bg-slate-50 active:scale-[0.98]"
+          >
+            <ExternalLink className="h-4 w-4" />
+            View hub
+          </Button>
+        </section>
+      )}
 
       {/* Payment Configuration Modal */}
       <Dialog open={isPaymentModalOpen} onOpenChange={setIsPaymentModalOpen}>
-        <DialogContent className="sm:max-w-[700px] border-accent/20 bg-background/95 backdrop-blur-xl">
+        <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-[700px] max-h-[88dvh] overflow-y-auto rounded-2xl border-accent/20 bg-background/95 backdrop-blur-xl">
           <DialogHeader>
-            <DialogTitle className="text-xl font-bold">Choose Payment Configuration</DialogTitle>
+            <DialogTitle className="text-xl font-bold">Choose how to take payments</DialogTitle>
             <DialogDescription className="text-muted-foreground mt-2">
               How would you like to handle payments on your platform?
             </DialogDescription>
@@ -321,12 +285,12 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
                 </span>
               </div>
               <div className="absolute inset-0 bg-accent/5 opacity-0 group-hover:opacity-100 transition-opacity" />
-              <CardHeader className="pb-3 border-b border-border/40 bg-accent/5">
+              <CardHeader className="pt-10 pb-3 border-b border-border/40 bg-accent/5">
                 <CardTitle className="text-base text-foreground flex items-center gap-2">
                   <span className="flex h-8 w-8 rounded-full bg-accent/15 items-center justify-center text-accent">
                     <Shield className="h-4 w-4" />
                   </span>
-                  Let Recurra Handle It
+                  Let Recurra handle it
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-4 space-y-3">
@@ -336,7 +300,7 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
                 <ul className="text-sm text-muted-foreground space-y-1.5">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="h-3.5 w-3.5 text-accent shrink-0 mt-0.5" />
-                    No setup needed — start collecting immediately
+                    No setup needed, start collecting immediately
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="h-3.5 w-3.5 text-accent shrink-0 mt-0.5" />
@@ -363,7 +327,7 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
                   <span className="flex h-8 w-8 rounded-full bg-muted items-center justify-center text-muted-foreground group-hover:text-accent transition-colors">
                     <Key className="h-4 w-4" />
                   </span>
-                  Configure Your Own
+                  Configure your own
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-4 space-y-3">
@@ -392,12 +356,12 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
 
       {/* Pending Keys Modal - shown when user tries to create plans while keys are pending */}
       <Dialog open={isPendingKeysModalOpen} onOpenChange={setIsPendingKeysModalOpen}>
-        <DialogContent className="sm:max-w-[440px] border-amber-500/20 bg-background/95 backdrop-blur-xl">
+        <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-[440px] rounded-2xl border-amber-500/20 bg-background/95 backdrop-blur-xl">
           <div className="flex flex-col items-center text-center py-4">
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 mb-5">
               <Clock className="h-8 w-8 text-amber-500" />
             </div>
-            <DialogTitle className="text-lg font-bold mb-2">Secure Keys Being Assigned</DialogTitle>
+            <DialogTitle className="text-lg font-bold mb-2">Secure keys being assigned</DialogTitle>
             <DialogDescription className="text-muted-foreground text-sm leading-relaxed max-w-xs">
               Plans cannot be created until the system is done assigning secure keys.
             </DialogDescription>
@@ -415,6 +379,6 @@ export function SetupProgressCard({ hasPaymentProvider, hasPlans, orgId, orgName
           </div>
         </DialogContent>
       </Dialog>
-    </Card>
+    </div>
   );
 }

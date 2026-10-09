@@ -39,6 +39,7 @@ import {
 import { useOrgRole } from "@/hooks/useOrgRole";
 import { Switch } from "@/components/ui/switch";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface StaffMember {
   id: string;
   user_id: string;
@@ -519,7 +520,7 @@ export function StaffManagementDialog({
           {/* Staff Members List */}
           {loading ? (
             <div className="flex items-center justify-center py-8">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              <PremiumSpinner className="h-6 w-6" />
             </div>
           ) : members.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">

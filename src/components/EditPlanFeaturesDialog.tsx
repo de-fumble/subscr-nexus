@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Loader2, Plus, X, Pencil } from "lucide-react";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface Plan {
   id: string;
   name: string;
@@ -120,7 +121,7 @@ export function EditPlanFeaturesDialog({
         <div className="py-4">
           {fetching ? (
             <div className="flex justify-center py-8">
-              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+              <PremiumSpinner className="h-8 w-8" />
             </div>
           ) : (
             <div className="space-y-4">

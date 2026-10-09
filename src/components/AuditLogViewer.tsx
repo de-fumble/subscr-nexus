@@ -31,6 +31,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { Loader2, Search, RefreshCw, Filter, FileText, Download, Trash2, Clock, Pause, Play } from "lucide-react";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 const RETENTION_MS = 72 * 60 * 60 * 1000; // 72 hours in ms
 const PAUSE_KEY = (orgId?: string) => `log_retention_paused_${orgId ?? "superadmin"}`;
 const CYCLE_START_KEY = (orgId?: string) => `log_cycle_start_${orgId ?? "superadmin"}`;
@@ -386,7 +387,7 @@ export function AuditLogViewer({
           {/* Content */}
           {loading ? (
             <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-7 w-7 animate-spin text-muted-foreground" />
+              <PremiumSpinner className="h-7 w-7" />
             </div>
           ) : filteredLogs.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground text-sm">

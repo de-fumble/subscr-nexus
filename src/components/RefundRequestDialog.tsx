@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 const APPLE_FONT =
   "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif";
 
@@ -228,7 +229,7 @@ export function RefundRequestDialog({
             <div className="px-4 py-4">
               {loadingTxns ? (
                 <div className="flex flex-col items-center py-14 gap-3">
-                  <Loader2 className="w-6 h-6 text-black/25 dark:text-white/25 animate-spin" />
+                  <PremiumSpinner className="h-6 w-6" />
                   <p className="text-[13px] text-black/35 dark:text-white/35">
                     Fetching recent transactions…
                   </p>

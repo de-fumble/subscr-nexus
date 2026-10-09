@@ -3,9 +3,10 @@ import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Loader2, CheckCircle, XCircle, ArrowLeft, Mail } from "lucide-react";
+import { CheckCircle, XCircle, ArrowLeft, Mail } from "lucide-react";
 import logoImage from "@/assets/logo.svg";
 
+import { PremiumLoader } from "@/components/PremiumLoader";
 const VerifyEmail = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -74,9 +75,7 @@ const VerifyEmail = () => {
         <Card className="p-8 border-border/50 shadow-xl text-center">
           {status === "loading" && (
             <>
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-accent/10">
-                <Loader2 className="h-7 w-7 text-accent animate-spin" />
-              </div>
+              <PremiumLoader fullScreen={false} className="mb-2" />
               <h2 className="text-2xl font-bold text-foreground">Verifying Email</h2>
               <p className="mt-2 text-muted-foreground">Please wait...</p>
             </>

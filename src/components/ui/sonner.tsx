@@ -1,36 +1,28 @@
 import React from "react";
 import { Toaster as Sonner } from "sonner";
-import { CheckCircle2, AlertCircle, Info, AlertTriangle, Loader2 } from "lucide-react";
+import { CheckCircle2, AlertCircle, Info, AlertTriangle } from "lucide-react";
+import { LoaderRing } from "@/components/RecurraLogoLoader";
 
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
-      theme="system"
+      theme="light"
       position="top-center"
       expand={false}
       richColors={false}
       closeButton={false}
-      visibleToasts={2}
+      visibleToasts={3}
       gap={10}
       offset={20}
       className="apple-toaster"
       toastOptions={{
         duration: 4000,
         classNames: {
-          toast: [
-            // Base — pill / dynamic island feel
-            "apple-toast",
-            "group",
-          ].join(" "),
+          toast: "apple-toast group",
           title: "apple-toast-title",
           description: "apple-toast-description",
-          success: "apple-toast--success",
-          error: "apple-toast--error",
-          warning: "apple-toast--warning",
-          info: "apple-toast--info",
-          loading: "apple-toast--loading",
           actionButton: "apple-toast-action",
           cancelButton: "apple-toast-cancel",
         },
@@ -58,7 +50,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
         ),
         loading: (
           <span className="apple-toast-icon apple-toast-icon--loading">
-            <Loader2 strokeWidth={2} className="apple-spinner" />
+            <LoaderRing className="h-[18px] w-[18px]" />
           </span>
         ),
       }}

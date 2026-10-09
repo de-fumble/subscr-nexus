@@ -2,8 +2,6 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import {
   Search,
@@ -11,7 +9,6 @@ import {
   LogOut,
   Loader2,
   Receipt,
-  CheckCircle,
   User,
   RotateCcw,
   Home,
@@ -37,6 +34,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 
+import { PremiumLoader, PremiumSpinner } from "@/components/PremiumLoader";
 interface Subscription {
   id: string;
   plan_name: string;
@@ -168,59 +166,107 @@ const UserDashboard = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="h-8 w-8 animate-spin text-accent" />
-      </div>
+      <PremiumLoader />
     );
   }
 
+  const formatAmount = (amount: number, currency: string) =>
+    `${currency === "NGN" ? "₦" : `${currency} `}${amount.toLocaleString()}`;
+
+  const navItems = [
+    { label: "Home", icon: Home, onClick: undefined as (() => void) | undefined, active: true },
+    { label: "Search", icon: Search, onClick: () => navigate("/find-organizations"), active: false },
+    { label: "Verify", icon: Receipt, onClick: () => navigate("/verify-transaction"), active: false },
+    { label: "Me", icon: User, onClick: () => navigate("/user-settings"), active: false },
+  ];
+
+  // Sections rise in one after another on first paint
+  const enter = (step: number) => ({
+    className: "animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out fill-mode-both",
+    style: { animationDelay: `${step * 70}ms` },
+  });
+
+  const panel = "rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]";
+  const sectionLabel = "text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400";
+  const actionTile =
+    "group flex w-full flex-col items-center gap-2.5 rounded-xl p-2 sm:p-3 text-center transition-colors duration-200 hover:bg-slate-50 active:scale-[0.97] active:transition-transform";
+  const actionIcon =
+    "flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-700 transition-colors duration-200 group-hover:bg-accent/10 group-hover:text-accent";
+  const supportRow =
+    "group flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors duration-200 hover:bg-slate-50";
+
   return (
-    <div className="min-h-screen bg-background pb-20 md:pb-0">
-      {/* Mobile Header */}
-      <header className="sticky top-0 z-50 bg-background/95 backdrop-blur-md border-b border-border/50 px-4 py-3">
-        <div className="flex items-center justify-between max-w-lg mx-auto md:max-w-4xl">
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <div className="h-10 w-10 rounded-full bg-accent/20 flex items-center justify-center overflow-hidden">
+    <div className="min-h-screen bg-slate-50 pb-24 md:pb-10">
+      <header className="sticky top-0 z-50 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="relative shrink-0">
+              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-slate-100 ring-1 ring-slate-200">
                 {user?.user_metadata?.avatar_url ? (
                   <img src={user.user_metadata.avatar_url} alt="" className="h-full w-full object-cover" />
                 ) : (
-                  <User className="h-5 w-5 text-accent" />
+                  <User className="h-5 w-5 text-slate-500" />
                 )}
               </div>
-              <div className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 bg-green-500 rounded-full border-2 border-background" />
+              <div className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
             </div>
-            <div>
-              <p className="text-sm text-muted-foreground">Hi,</p>
-              <p className="font-semibold text-foreground">{userName.toUpperCase()}</p>
+            <div className="min-w-0">
+              <p className="text-xs text-slate-500">Hi,</p>
+              <p className="truncate text-sm font-semibold capitalize text-slate-900">{userName}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" className="relative">
+          <div className="flex items-center gap-1">
+            {/* Same destinations as the mobile bottom bar */}
+            <nav className="mr-2 hidden items-center gap-1 md:flex">
+              {navItems.map((item) => (
+                <button
+                  key={item.label}
+                  onClick={item.onClick}
+                  className={`rounded-full px-3.5 py-2 text-sm font-medium transition-colors duration-200 ${
+                    item.active ? "bg-slate-100 text-slate-900" : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+            <Button variant="ghost" size="icon" className="relative rounded-full text-slate-600 hover:bg-slate-100 hover:text-slate-900">
               <Bell className="h-5 w-5" />
-              <span className="absolute -top-1 -right-1 h-4 w-4 bg-destructive text-[10px] text-destructive-foreground rounded-full flex items-center justify-center">
-                {subscriptions.length}
-              </span>
+              {subscriptions.length > 0 && (
+                <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-foreground ring-2 ring-white">
+                  {subscriptions.length}
+                </span>
+              )}
             </Button>
-            <Button variant="ghost" size="icon" onClick={handleSignOut}>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={handleSignOut}
+              aria-label="Sign out"
+              className="rounded-full text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
               <LogOut className="h-5 w-5" />
             </Button>
           </div>
         </div>
       </header>
 
-      <main className="px-4 py-4 max-w-lg mx-auto md:max-w-4xl space-y-4">
-        {/* Summary Card */}
-        <Card className="p-4 bg-accent text-accent-foreground rounded-2xl">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <CheckCircle className="h-4 w-4" />
-              <span className="text-sm font-medium">Active Subscriptions</span>
+      <main className="mx-auto grid max-w-5xl grid-cols-1 gap-4 px-4 py-5 sm:px-6 sm:py-8 lg:grid-cols-3 lg:gap-6">
+        {/* Summary */}
+        <section
+          style={enter(0).style}
+          className={`relative overflow-hidden rounded-2xl bg-[#011b33] p-5 text-white shadow-lg shadow-slate-900/10 sm:p-7 lg:col-span-2 ${enter(0).className}`}
+        >
+          <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-accent/25 blur-3xl" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-medium text-white/70">Active subscriptions</span>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 text-accent-foreground/80 hover:text-accent-foreground hover:bg-accent-foreground/10"
+                aria-label={showBalance ? "Hide count" : "Show count"}
+                className="h-7 w-7 rounded-full text-white/60 hover:bg-white/10 hover:text-white"
                 onClick={() => setShowBalance(!showBalance)}
               >
                 {showBalance ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -229,104 +275,159 @@ const UserDashboard = () => {
             <Button
               variant="ghost"
               size="sm"
-              className="text-accent-foreground/80 hover:text-accent-foreground hover:bg-accent-foreground/10 gap-1 text-sm"
+              onClick={() => document.getElementById("subscriptions")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              className="group -mr-2 gap-1 rounded-full text-sm text-white/70 hover:bg-white/10 hover:text-white"
             >
-              View All
-              <ChevronRight className="h-4 w-4" />
+              View all
+              <ChevronRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
             </Button>
           </div>
-          <div className="flex items-end justify-between">
-            <div>
-              <p className="text-3xl font-bold tracking-tight">
-                {showBalance ? subscriptions.length : "••••"}
-              </p>
-              <p className="text-sm text-accent-foreground/70 mt-1">
-                Organizations
-              </p>
-            </div>
-          </div>
-        </Card>
+          <p className="relative mt-5 text-5xl font-semibold tracking-tight tabular-nums sm:text-6xl">
+            {showBalance ? subscriptions.length : "••"}
+          </p>
+          <p className="relative mt-2 text-sm text-white/60">Organizations</p>
+        </section>
 
-        {/* Quick Actions Grid - 4 columns */}
-        <Card className="p-4 rounded-2xl glass-card">
-          <div className="grid grid-cols-4 gap-3">
-            {/* Find Organizations */}
-            <button
-              onClick={() => navigate("/find-organizations")}
-              className="flex flex-col items-center gap-2 p-3 rounded-xl hover:bg-muted/50 transition-colors"
-            >
-              <div className="h-12 w-12 rounded-full bg-accent/10 flex items-center justify-center">
-                <Building2 className="h-6 w-6 text-accent" />
-              </div>
-              <span className="text-xs text-center font-medium">Find Orgs</span>
+        {/* Quick actions */}
+        <section style={enter(1).style} className={`${panel} p-4 sm:p-5 lg:row-span-1 ${enter(1).className}`}>
+          <h2 className={`${sectionLabel} mb-3 px-1`}>Quick actions</h2>
+          <div className="grid grid-cols-4 gap-1 lg:grid-cols-2 lg:gap-2">
+            <button onClick={() => navigate("/find-organizations")} className={actionTile}>
+              <span className={actionIcon}>
+                <Building2 className="h-5 w-5" />
+              </span>
+              <span className="text-xs font-medium text-slate-700">Find orgs</span>
             </button>
 
-            {/* Verify Transaction */}
-            <button
-              onClick={() => navigate("/verify-transaction")}
-              className="flex flex-col items-center gap-2 p-3 rounded-xl hover:bg-muted/50 transition-colors"
-            >
-              <div className="h-12 w-12 rounded-full bg-accent/10 flex items-center justify-center">
-                <Receipt className="h-6 w-6 text-accent" />
-              </div>
-              <span className="text-xs text-center font-medium">Verify</span>
+            <button onClick={() => navigate("/verify-transaction")} className={actionTile}>
+              <span className={actionIcon}>
+                <Receipt className="h-5 w-5" />
+              </span>
+              <span className="text-xs font-medium text-slate-700">Verify</span>
             </button>
 
-            {/* Request Refund */}
             <RefundRequestDialog userEmail={user?.email || ""}>
-              <button className="flex flex-col items-center gap-2 p-3 rounded-xl hover:bg-muted/50 transition-colors">
-                <div className="h-12 w-12 rounded-full bg-destructive/10 flex items-center justify-center">
-                  <RotateCcw className="h-6 w-6 text-destructive" />
-                </div>
-                <span className="text-xs text-center font-medium">Refund</span>
+              <button className={actionTile}>
+                <span className={actionIcon}>
+                  <RotateCcw className="h-5 w-5" />
+                </span>
+                <span className="text-xs font-medium text-slate-700">Refund</span>
               </button>
             </RefundRequestDialog>
 
-            {/* Automate Payment */}
             <AutomatePaymentDialog>
-              <button className="flex flex-col items-center gap-2 p-3 rounded-xl hover:bg-muted/50 transition-colors">
-                <div className="h-12 w-12 rounded-full bg-accent/10 flex items-center justify-center">
-                  <Zap className="h-6 w-6 text-accent" />
-                </div>
-                <span className="text-xs text-center font-medium">Automate</span>
+              <button className={actionTile}>
+                <span className={actionIcon}>
+                  <Zap className="h-5 w-5" />
+                </span>
+                <span className="text-xs font-medium text-slate-700">Automate</span>
               </button>
             </AutomatePaymentDialog>
           </div>
-        </Card>
+        </section>
 
-        {/* Services Grid - 2 columns (Report & Suggest only) */}
-        <Card className="p-4 rounded-2xl glass-card">
-          <div className="grid grid-cols-2 gap-3">
-            {/* Report Issue */}
+        {/* Subscriptions */}
+        <section
+          id="subscriptions"
+          style={enter(2).style}
+          className={`scroll-mt-24 lg:col-span-2 ${enter(2).className}`}
+        >
+          <div className="mb-3 flex items-center justify-between px-1">
+            <h2 className={sectionLabel}>Your subscriptions</h2>
+            <span className="text-xs font-medium text-slate-400">{subscriptions.length} active</span>
+          </div>
+
+          {loadingSubscriptions ? (
+            <div className={`${panel} flex items-center justify-center p-10`}>
+              <PremiumSpinner className="h-6 w-6" />
+            </div>
+          ) : subscriptions.length > 0 ? (
+            <ul className={`${panel} divide-y divide-slate-100 overflow-hidden`}>
+              {subscriptions.map((sub) => {
+                const daysUntil = getDaysUntilBilling(sub.next_payment_date);
+                return (
+                  <li key={sub.id} className="flex items-center gap-3 px-4 py-3.5 transition-colors duration-200 hover:bg-slate-50/70 sm:px-5 sm:py-4">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200/70">
+                      {sub.org_logo ? (
+                        <img src={sub.org_logo} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <Building2 className="h-5 w-5 text-slate-500" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-slate-900">{sub.plan_name}</p>
+                      <p className="truncate text-xs text-slate-500">{sub.org_name}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-semibold tabular-nums text-slate-900">
+                        {formatAmount(sub.amount, sub.currency)}
+                      </p>
+                      {daysUntil !== null && (
+                        <span
+                          className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            daysUntil <= 3 ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {daysUntil <= 0 ? "Due today" : `${daysUntil}d left`}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className={`${panel} px-6 py-10 text-center`}>
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100">
+                <Building2 className="h-5 w-5 text-slate-400" />
+              </div>
+              <p className="text-sm text-slate-500">No active subscriptions</p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-4 rounded-full border-slate-200 px-4"
+                onClick={() => navigate("/find-organizations")}
+              >
+                Find organizations
+              </Button>
+            </div>
+          )}
+        </section>
+
+        {/* Support */}
+        <section style={enter(3).style} className={`lg:self-start ${enter(3).className}`}>
+          <h2 className={`${sectionLabel} mb-3 px-1`}>Support</h2>
+          <div className={`${panel} divide-y divide-slate-100 overflow-hidden`}>
             <RefundRequestDialog userEmail={user?.email || ""}>
-              <button className="flex flex-col items-center gap-1.5 p-4 rounded-xl hover:bg-muted/50 transition-colors">
-                <div className="h-12 w-12 rounded-xl bg-card border border-border flex items-center justify-center">
-                  <AlertTriangle className="h-6 w-6 text-foreground" />
-                </div>
-                <span className="text-xs text-center text-muted-foreground">Report Issue</span>
+              <button className={supportRow}>
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+                  <AlertTriangle className="h-4 w-4" />
+                </span>
+                <span className="flex-1 text-sm font-medium text-slate-800">Report issue</span>
+                <ChevronRight className="h-4 w-4 text-slate-300 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-slate-400" />
               </button>
             </RefundRequestDialog>
 
-            {/* Suggest Feature */}
             <Dialog open={featureDialogOpen} onOpenChange={setFeatureDialogOpen}>
               <DialogTrigger asChild>
-                <button className="flex flex-col items-center gap-1.5 p-4 rounded-xl hover:bg-muted/50 transition-colors">
-                  <div className="h-12 w-12 rounded-xl bg-card border border-border flex items-center justify-center">
-                    <Lightbulb className="h-6 w-6 text-foreground" />
-                  </div>
-                  <span className="text-xs text-center text-muted-foreground">Suggest Feature</span>
+                <button className={supportRow}>
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+                    <Lightbulb className="h-4 w-4" />
+                  </span>
+                  <span className="flex-1 text-sm font-medium text-slate-800">Suggest feature</span>
+                  <ChevronRight className="h-4 w-4 text-slate-300 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-slate-400" />
                 </button>
               </DialogTrigger>
               <DialogContent className="sm:max-w-md">
                 <DialogHeader>
                   <DialogTitle className="flex items-center gap-2">
                     <MessageSquarePlus className="h-5 w-5 text-accent" />
-                    Suggest a Feature
+                    Suggest a feature
                   </DialogTitle>
                 </DialogHeader>
                 <div className="space-y-4 pt-2">
                   <div className="space-y-2">
-                    <Label>Your Suggestion</Label>
+                    <Label>Your suggestion</Label>
                     <Textarea
                       placeholder="Tell us what feature you'd like to see..."
                       value={featureSuggestion}
@@ -342,109 +443,31 @@ const UserDashboard = () => {
                     {submittingFeature ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      "Submit Suggestion"
+                      "Submit suggestion"
                     )}
                   </Button>
                 </div>
               </DialogContent>
             </Dialog>
           </div>
-        </Card>
-
-        {/* Active Subscriptions Section */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-foreground">Your Subscriptions</h2>
-            <span className="text-xs text-muted-foreground">{subscriptions.length} active</span>
-          </div>
-
-          {loadingSubscriptions ? (
-            <Card className="p-6 rounded-2xl glass-card flex items-center justify-center">
-              <Loader2 className="h-6 w-6 animate-spin text-accent" />
-            </Card>
-          ) : subscriptions.length > 0 ? (
-            <div className="space-y-2">
-              {subscriptions.map((sub) => {
-                const daysUntil = getDaysUntilBilling(sub.next_payment_date);
-                return (
-                  <Card key={sub.id} className="p-4 rounded-2xl glass-card">
-                    <div className="flex items-center gap-3">
-                      <div className="h-12 w-12 rounded-xl bg-accent/10 flex items-center justify-center shrink-0 overflow-hidden">
-                        {sub.org_logo ? (
-                          <img src={sub.org_logo} alt="" className="h-full w-full object-cover" />
-                        ) : (
-                          <Building2 className="h-6 w-6 text-accent" />
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium truncate">{sub.plan_name}</p>
-                        <p className="text-xs text-muted-foreground truncate">{sub.org_name}</p>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className="font-semibold text-sm">
-                          {sub.currency} {sub.amount.toLocaleString()}
-                        </p>
-                        {daysUntil !== null && (
-                          <Badge
-                            variant={daysUntil <= 3 ? "destructive" : "secondary"}
-                            className="text-[10px] mt-1"
-                          >
-                            {daysUntil <= 0 ? "Due today" : `${daysUntil}d left`}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-          ) : (
-            <Card className="p-6 rounded-2xl glass-card text-center">
-              <Building2 className="h-10 w-10 mx-auto text-muted-foreground/50 mb-2" />
-              <p className="text-sm text-muted-foreground">No active subscriptions</p>
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-3"
-                onClick={() => navigate("/find-organizations")}
-              >
-                Find Organizations
-              </Button>
-            </Card>
-          )}
-        </div>
+        </section>
       </main>
 
-      {/* Bottom Navigation - Mobile Only */}
-      <nav className="fixed bottom-0 left-0 right-0 bg-background/95 backdrop-blur-md border-t border-border/50 md:hidden z-50">
-        <div className="flex items-center justify-around py-2 max-w-lg mx-auto">
-          <button
-            className="flex flex-col items-center gap-1 p-2 rounded-lg transition-colors text-accent"
-          >
-            <Home className="h-5 w-5" />
-            <span className="text-[10px]">Home</span>
-          </button>
-          <button
-            onClick={() => navigate("/find-organizations")}
-            className="flex flex-col items-center gap-1 p-2 rounded-lg transition-colors text-muted-foreground"
-          >
-            <Search className="h-5 w-5" />
-            <span className="text-[10px]">Search</span>
-          </button>
-          <button
-            onClick={() => navigate("/verify-transaction")}
-            className="flex flex-col items-center gap-1 p-2 rounded-lg transition-colors text-muted-foreground"
-          >
-            <Receipt className="h-5 w-5" />
-            <span className="text-[10px]">Verify</span>
-          </button>
-          <button
-            onClick={() => navigate("/user-settings")}
-            className="flex flex-col items-center gap-1 p-2 rounded-lg transition-colors text-muted-foreground"
-          >
-            <User className="h-5 w-5" />
-            <span className="text-[10px]">Me</span>
-          </button>
+      {/* Bottom navigation, mobile only */}
+      <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-slate-200/70 bg-white/90 backdrop-blur-xl md:hidden">
+        <div className="mx-auto flex max-w-lg items-center justify-around px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          {navItems.map((item) => (
+            <button
+              key={item.label}
+              onClick={item.onClick}
+              className={`flex min-w-[64px] flex-col items-center gap-1 rounded-xl px-3 py-1.5 transition-colors duration-200 active:scale-95 ${
+                item.active ? "text-accent" : "text-slate-400 hover:text-slate-600"
+              }`}
+            >
+              <item.icon className="h-5 w-5" />
+              <span className="text-[10px] font-medium">{item.label}</span>
+            </button>
+          ))}
         </div>
       </nav>
     </div>

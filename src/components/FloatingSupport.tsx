@@ -3,6 +3,7 @@ import { MessageCircle, X, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 export function FloatingSupport() {
     const [isOpen, setIsOpen] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
@@ -49,7 +50,7 @@ export function FloatingSupport() {
                 <div className="flex-1 w-full bg-background relative overflow-hidden">
                     {(isLoading && isOpen) && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center bg-background/80 backdrop-blur-sm z-10 gap-3">
-                            <div className="h-6 w-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                            <PremiumSpinner className="h-6 w-6" />
                             <span className="text-xs text-muted-foreground font-medium animate-pulse">Starting IQ Assistant...</span>
                         </div>
                     )}

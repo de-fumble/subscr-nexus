@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, XCircle, Loader2, ArrowLeft, Home } from "lucide-react";
+import { CheckCircle2, XCircle, ArrowLeft, Home } from "lucide-react";
 import logoImage from "@/assets/logo.svg";
 
+import { PremiumLoader } from "@/components/PremiumLoader";
 const PaymentCallback = () => {
   const [searchParams] = useSearchParams();
   const [status, setStatus] = useState<"loading" | "success" | "failed">("loading");
@@ -71,9 +72,7 @@ const PaymentCallback = () => {
 
         {status === "loading" && (
           <>
-            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-primary/10">
-              <Loader2 className="h-10 w-10 text-primary animate-spin" />
-            </div>
+            <PremiumLoader fullScreen={false} className="mb-2" />
             <h1 className="text-2xl font-bold text-foreground">Verifying Payment</h1>
             <p className="mt-3 text-muted-foreground">
               Please wait while we confirm your payment...

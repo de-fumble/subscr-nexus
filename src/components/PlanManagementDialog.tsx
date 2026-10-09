@@ -33,6 +33,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { format } from "date-fns";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface Subscriber {
   id: string;
   email: string;
@@ -222,7 +223,7 @@ export function PlanManagementDialog({
               <div className="flex-1 overflow-auto mt-4">
                 {loading ? (
                   <div className="flex items-center justify-center py-12">
-                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                    <PremiumSpinner className="h-8 w-8" />
                   </div>
                 ) : (
                   <>

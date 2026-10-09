@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { PremiumLoader } from "@/components/PremiumLoader";
+import { PremiumLoader, PremiumSpinner } from "@/components/PremiumLoader";
 import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
@@ -712,7 +712,7 @@ const DashboardFailedPayments = () => {
 
               {queueLoading ? (
                 <div className="flex flex-col items-center justify-center py-20 bg-black/[0.01] rounded-2xl border border-dashed border-black/10 dark:border-white/10">
-                  <Loader2 className="h-6 w-6 text-black/30 dark:text-white/30 animate-spin mb-3" />
+                  <PremiumSpinner className="h-6 w-6 mb-3" />
                   <p className="text-[12px] font-medium text-black/40">Synchronizing recovery queue...</p>
                 </div>
               ) : retryQueue.length === 0 ? (

@@ -14,6 +14,7 @@ import {
   X
 } from "lucide-react";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface Organization {
   id: string;
   org_name: string;
@@ -191,7 +192,7 @@ const FindOrganizations = () => {
 
             {loadingPlans ? (
               <div className="flex justify-center py-8">
-                <Loader2 className="h-6 w-6 animate-spin text-accent" />
+                <PremiumSpinner className="h-6 w-6" />
               </div>
             ) : plans.length > 0 ? (
               <div className="space-y-3">

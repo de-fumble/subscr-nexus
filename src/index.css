@@ -453,6 +453,65 @@ All colors MUST be HSL.
     animation: gradient 6s ease infinite;
   }
 
+  /* ─── Premium Hero Section ─── */
+
+  /* Subtle dot grid background */
+  .hero-grid-bg {
+    background-image: radial-gradient(circle, hsl(180 97% 32% / 0.08) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  /* Staggered entrance animations */
+  @keyframes heroFadeUp {
+    from {
+      opacity: 0;
+      transform: translateY(28px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .hero-stagger-1 {
+    opacity: 0;
+    animation: heroFadeUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.1s forwards;
+  }
+  .hero-stagger-2 {
+    opacity: 0;
+    animation: heroFadeUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.25s forwards;
+  }
+  .hero-stagger-3 {
+    opacity: 0;
+    animation: heroFadeUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.4s forwards;
+  }
+  .hero-stagger-4 {
+    opacity: 0;
+    animation: heroFadeUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.55s forwards;
+  }
+  .hero-stagger-5 {
+    opacity: 0;
+    animation: heroFadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.7s forwards;
+  }
+
+  /* Dashboard perspective tilt */
+  .hero-dashboard-perspective {
+    perspective: 1200px;
+  }
+  .hero-dashboard-tilt {
+    transform: rotateX(4deg) scale(0.98);
+    transform-origin: bottom center;
+    transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .hero-dashboard-tilt:hover {
+    transform: rotateX(0deg) scale(1);
+  }
+
+  /* Glow behind dashboard */
+  .hero-dashboard-glow {
+    background: radial-gradient(ellipse 60% 40% at 50% 100%, hsl(180 97% 32% / 0.18), transparent);
+  }
+
   /* Premium Dashboard Styles */
   .dashboard-stat-card {
     position: relative;
@@ -819,17 +878,22 @@ All colors MUST be HSL.
     box-shadow: 0 0 0 3px hsl(var(--accent) / 0.10);
   }
 
-  /* ─── Apple-style Toast System ──────────────────────────────────────── */
+  /* ─── Toast system ─────────────────────────────────────────────────────
+     One surface shared by Sonner (toast.*) and the Radix toaster (useToast).
+     Sonner drives its own stacking, hover-expand and swipe; we only style the
+     surface and tune the motion, so nothing here sets transform on a toast
+     or uses its ::before / ::after (Sonner needs both). */
 
-  /* Entry animation for Radix toast only (data-state driven) */
   @keyframes apple-toast-in {
     from {
       opacity: 0;
-      transform: translateY(-8px) scale(0.98);
+      transform: translateY(-70%) scale(0.96);
+      filter: blur(6px);
     }
     to {
       opacity: 1;
       transform: translateY(0) scale(1);
+      filter: blur(0);
     }
   }
 
@@ -837,131 +901,62 @@ All colors MUST be HSL.
     from {
       opacity: 1;
       transform: translateY(0) scale(1);
+      filter: blur(0);
     }
     to {
       opacity: 0;
-      transform: translateY(-5px) scale(0.98);
+      transform: translateY(-40%) scale(0.96);
+      filter: blur(4px);
     }
   }
 
-  @keyframes apple-spinner {
-    to { transform: rotate(360deg); }
+  @keyframes apple-toast-icon-in {
+    from {
+      opacity: 0;
+      transform: scale(0.5);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
   }
 
-  @keyframes apple-toast-progress {
-    from { transform: scaleX(1); }
-    to   { transform: scaleX(0); }
-  }
-
-  /* Animation utility classes — Radix toast only */
+  /* Radix toast only (data-state driven) */
   .animate-apple-toast-in {
-    animation: apple-toast-in 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: apple-toast-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .animate-apple-toast-out {
-    animation: apple-toast-out 0.22s cubic-bezier(0.4, 0, 1, 1) both;
+    animation: apple-toast-out 0.26s cubic-bezier(0.4, 0, 1, 1) both;
   }
 
-  /* ── Base pill ── */
+  /* ── Surface ── */
   .apple-toast {
-    /* Dimensions */
-    width: auto;
-    min-width: 280px;
-    max-width: 400px;
-    border-radius: 20px;
-    padding: 13px 16px 13px 14px;
-
-    /* Frosted glass */
-    background: hsl(0 0% 100% / 0.82);
-    backdrop-filter: saturate(180%) blur(24px);
-    -webkit-backdrop-filter: saturate(180%) blur(24px);
-
-    /* Border */
-    border: 1px solid hsl(0 0% 0% / 0.08);
-
-    /* Shadow — layered like macOS */
+    border-radius: 16px;
+    padding: 14px 16px;
+    background: hsl(0 0% 100% / 0.94);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border: 1px solid hsl(220 30% 10% / 0.07);
     box-shadow:
-      0 0 0 0.5px hsl(0 0% 0% / 0.06),
-      0 2px 8px hsl(0 0% 0% / 0.08),
-      0 8px 24px hsl(0 0% 0% / 0.10),
-      0 24px 48px hsl(0 0% 0% / 0.06);
-
-    /* Layout */
+      0 1px 1px hsl(220 30% 10% / 0.03),
+      0 4px 10px -2px hsl(220 30% 10% / 0.06),
+      0 18px 40px -12px hsl(220 30% 10% / 0.18);
+    color: hsl(var(--foreground));
+    font-family: inherit;
     display: flex;
-    align-items: center;
-    gap: 10px;
-
-    /* Pointer events */
+    align-items: flex-start;
+    gap: 12px;
     cursor: default;
     user-select: none;
-
-    /* Transition — box-shadow only; transform/opacity owned by Sonner state rules */
-    transition: box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-
-    /* Progress bar track */
-    position: relative;
-    overflow: hidden;
   }
 
-  /* Subtle inner highlight (like Apple glass) */
-  .apple-toast::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: linear-gradient(
-      180deg,
-      hsl(0 0% 100% / 0.35) 0%,
-      hsl(0 0% 100% / 0) 50%
-    );
-    pointer-events: none;
-  }
-
-  /* Progress bar at bottom */
-  .apple-toast::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: 2px;
-    background: hsl(var(--foreground) / 0.12);
-    transform-origin: left center;
-    animation: apple-toast-progress 4s linear both;
-    border-radius: 0 0 20px 20px;
-  }
-
-  /* Hover: subtle lift */
-  .apple-toast:hover {
-    box-shadow:
-      0 0 0 0.5px hsl(0 0% 0% / 0.08),
-      0 4px 12px hsl(0 0% 0% / 0.10),
-      0 12px 32px hsl(0 0% 0% / 0.12),
-      0 32px 56px hsl(0 0% 0% / 0.06);
-    transform: translateY(-1px) scale(1.005);
-  }
-
-  /* Dark mode */
   .dark .apple-toast {
-    background: hsl(220 15% 14% / 0.88);
-    border-color: hsl(0 0% 100% / 0.10);
+    background: hsl(220 14% 13% / 0.94);
+    border-color: hsl(0 0% 100% / 0.09);
     box-shadow:
-      0 0 0 0.5px hsl(0 0% 100% / 0.06),
-      0 2px 8px hsl(0 0% 0% / 0.30),
-      0 8px 24px hsl(0 0% 0% / 0.28),
-      0 24px 48px hsl(0 0% 0% / 0.20);
-  }
-  .dark .apple-toast::before {
-    background: linear-gradient(
-      180deg,
-      hsl(0 0% 100% / 0.06) 0%,
-      hsl(0 0% 100% / 0) 50%
-    );
-  }
-
-  /* ── Sonner toaster container ── */
-  .apple-toaster {
-    --width: 420px;
-    --offset: 20px;
+      0 1px 1px hsl(0 0% 0% / 0.2),
+      0 4px 10px -2px hsl(0 0% 0% / 0.3),
+      0 18px 40px -12px hsl(0 0% 0% / 0.55);
   }
 
   /* ── Icon ── */
@@ -969,190 +964,156 @@ All colors MUST be HSL.
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
+    width: 20px;
+    height: 20px;
     flex-shrink: 0;
+    animation: apple-toast-icon-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) 0.08s both;
   }
   .apple-toast-icon svg {
-    width: 15px;
-    height: 15px;
+    width: 18px;
+    height: 18px;
   }
 
-  .apple-toast-icon--success,
-  .apple-toast-icon--error,
-  .apple-toast-icon--warning,
-  .apple-toast-icon--info,
-  .apple-toast-icon--loading {
-    background: hsl(0 0% 0% / 0.07);
-    color: hsl(0 0% 10%);
-  }
-  .dark .apple-toast-icon--success,
-  .dark .apple-toast-icon--error,
-  .dark .apple-toast-icon--warning,
-  .dark .apple-toast-icon--info,
-  .dark .apple-toast-icon--loading {
-    background: hsl(0 0% 100% / 0.10);
-    color: hsl(0 0% 88%);
-  }
+  .apple-toast-icon--success { color: hsl(var(--accent)); }
+  .apple-toast-icon--error   { color: hsl(4 74% 52%); }
+  .apple-toast-icon--warning { color: hsl(35 92% 45%); }
+  .apple-toast-icon--info    { color: hsl(var(--foreground) / 0.55); }
+  .apple-toast-icon--loading { color: hsl(var(--foreground)); animation: none; }
 
-  /* Spinner */
-  .apple-spinner {
-    animation: apple-spinner 0.8s linear infinite;
-  }
+  .dark .apple-toast-icon--error   { color: hsl(4 86% 66%); }
+  .dark .apple-toast-icon--warning { color: hsl(38 95% 58%); }
 
   /* ── Typography ── */
   .apple-toast-title {
-    font-size: 13px;
-    font-weight: 590;
+    font-size: 13.5px;
+    font-weight: 600;
     letter-spacing: -0.01em;
-    line-height: 1.3;
+    line-height: 20px;
     color: hsl(var(--foreground));
   }
 
   .apple-toast-description {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 400;
     letter-spacing: -0.005em;
     line-height: 1.45;
     color: hsl(var(--muted-foreground));
-    margin-top: 1px;
-  }
-
-  /* ── Variant accent bars — all neutral ── */
-  .apple-toast--success::after,
-  .apple-toast--error::after,
-  .apple-toast--warning::after,
-  .apple-toast--info::after,
-  .apple-toast--loading::after {
-    background: hsl(0 0% 0% / 0.18);
-  }
-  .dark .apple-toast--success::after,
-  .dark .apple-toast--error::after,
-  .dark .apple-toast--warning::after,
-  .dark .apple-toast--info::after,
-  .dark .apple-toast--loading::after {
-    background: hsl(0 0% 100% / 0.18);
   }
 
   /* ── Action & Cancel buttons ── */
-  .apple-toast-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 26px;
-    padding: 0 10px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 590;
-    letter-spacing: -0.01em;
-    background: hsl(var(--foreground) / 0.88);
-    color: hsl(var(--background));
-    border: none;
-    cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-    transition: opacity 0.15s ease, transform 0.15s ease;
-  }
-  .apple-toast-action:hover {
-    opacity: 0.82;
-    transform: scale(0.97);
-  }
-  .apple-toast-action:active {
-    transform: scale(0.94);
-  }
-
+  .apple-toast-action,
   .apple-toast-cancel {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 26px;
-    padding: 0 10px;
-    border-radius: 8px;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 999px;
     font-size: 12px;
-    font-weight: 500;
     letter-spacing: -0.01em;
-    background: hsl(var(--foreground) / 0.07);
-    color: hsl(var(--muted-foreground));
     border: none;
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: background 0.15s ease, transform 0.15s ease;
+    transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .apple-toast-cancel:hover {
-    background: hsl(var(--foreground) / 0.11);
-    transform: scale(0.97);
+  .apple-toast-action {
+    font-weight: 600;
+    background: hsl(var(--foreground));
+    color: hsl(var(--background));
   }
+  .apple-toast-action:hover { opacity: 0.85; }
+  .apple-toast-cancel {
+    font-weight: 500;
+    background: hsl(var(--foreground) / 0.06);
+    color: hsl(var(--muted-foreground));
+  }
+  .apple-toast-cancel:hover { background: hsl(var(--foreground) / 0.1); }
+  .apple-toast-action:active,
+  .apple-toast-cancel:active { transform: scale(0.96); }
 }
 
-/* ── Sonner override — ensure our apple-toast styles win ── */
-/* Sonner applies classNames.toast directly to [data-sonner-toast] (the li),
-   so .apple-toast IS [data-sonner-toast]. We just strip Sonner's hard-coded styles. */
-[data-sonner-toaster] {
-  --width: 400px !important;
-  --gap: 10px !important;
+/* ── Sonner: layout and motion ─────────────────────────────────────────
+   Sonner's own rules are wrapped in :where(), so these win on specificity
+   alone. Position, stacking and swipe stay Sonner's; we replace the easing
+   and give enter/exit a short travel with a slight scale and blur. */
+[data-sonner-toaster].apple-toaster {
+  --width: 380px;
+  --gap: 10px;
 }
 
-/* Override Sonner's own background/border/shadow on the toast element */
 [data-sonner-toast].apple-toast {
-  background: hsl(0 0% 100% / 0.82) !important;
-  backdrop-filter: saturate(180%) blur(24px) !important;
-  -webkit-backdrop-filter: saturate(180%) blur(24px) !important;
-  border: 1px solid hsl(0 0% 0% / 0.08) !important;
-  box-shadow:
-    0 0 0 0.5px hsl(0 0% 0% / 0.06),
-    0 2px 8px hsl(0 0% 0% / 0.08),
-    0 8px 24px hsl(0 0% 0% / 0.10),
-    0 24px 48px hsl(0 0% 0% / 0.06) !important;
-  border-radius: 20px !important;
-  padding: 13px 16px 13px 14px !important;
-}
-
-.dark [data-sonner-toast].apple-toast {
-  background: hsl(220 15% 14% / 0.88) !important;
-  border-color: hsl(0 0% 100% / 0.10) !important;
-  box-shadow:
-    0 0 0 0.5px hsl(0 0% 100% / 0.06),
-    0 2px 8px hsl(0 0% 0% / 0.30),
-    0 8px 24px hsl(0 0% 0% / 0.28),
-    0 24px 48px hsl(0 0% 0% / 0.20) !important;
-}
-
-/* ─────────────────────────────────────────────────────────────────────
-   Sonner stack transitions — pure CSS, no keyframes
-   Every state change interpolates via transition, nothing snaps.
-   ───────────────────────────────────────────────────────────────────── */
-
-/* 1. Give every Sonner toast a transition baseline.
-      This covers position changes Sonner makes in JS (transform, opacity, z-index). */
-[data-sonner-toast] {
   will-change: transform, opacity;
   transition:
-    transform  0.42s cubic-bezier(0.16, 1, 0.3, 1),
-    opacity    0.32s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease;
 }
 
-/* 2. Front toast — full presence, highest layer */
-[data-sonner-toast][data-front="true"] {
-  z-index: 100 !important;
-  opacity: 1 !important;
-  /* Sonner manages the actual transform; let it through */
+/* Enter: start just above, slightly small and soft */
+[data-sonner-toast].apple-toast[data-mounted='false'] {
+  --y: translateY(-70%) scale(0.96);
+  filter: blur(6px);
 }
 
-/* 3. Back toast — fades behind the new front one.
-      Scale pulls it "away", opacity dissolves it.
-      This transition plays against the baseline above — silky smooth. */
-[data-sonner-toast][data-front="false"]:not([data-removed="true"]) {
-  z-index: 1 !important;
-  opacity: 0 !important;
-  transform: scale(0.92) translateY(-6px) !important;
-  pointer-events: none;
+/* Exit of the front toast: lift away quickly */
+[data-sonner-toast].apple-toast[data-removed='true'][data-front='true'][data-swipe-out='false'] {
+  --y: translateY(-40%) scale(0.96);
+  filter: blur(4px);
+  transition-duration: 0.3s, 0.22s, 0.3s, 0.22s, 0.2s;
+  transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
 }
 
-/* 4. Removed toast — just fades in place, no transform fighting */
-[data-sonner-toast][data-removed="true"] {
-  opacity: 0 !important;
-  pointer-events: none;
-  animation: none !important;
+[data-sonner-toast].apple-toast [data-icon] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+[data-sonner-toast].apple-toast [data-content] {
+  gap: 1px;
+}
+
+/* Single-line toasts centre their icon, text and buttons on one line */
+[data-sonner-toast].apple-toast:not(:has([data-description])) {
+  align-items: center;
+}
+
+/* Sonner styles its buttons with [data-styled] attribute selectors (not :where),
+   so these carry one more attribute to win regardless of stylesheet order */
+[data-sonner-toast][data-styled].apple-toast [data-button] {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  align-items: center;
+  align-self: center;
+  margin: 0;
+}
+[data-sonner-toast][data-styled].apple-toast [data-button]:first-of-type {
+  margin-left: auto;
+}
+[data-sonner-toast][data-styled].apple-toast [data-button] + [data-button] {
+  margin-left: -4px;
+}
+[data-sonner-toast][data-styled].apple-toast .apple-toast-action {
+  background: hsl(var(--foreground));
+  color: hsl(var(--background));
+}
+[data-sonner-toast][data-styled].apple-toast .apple-toast-cancel {
+  background: hsl(var(--foreground) / 0.06);
+  color: hsl(var(--muted-foreground));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toast].apple-toast {
+    transition-duration: 0.01s;
+    filter: none !important;
+  }
+  .animate-apple-toast-in,
+  .animate-apple-toast-out,
+  .apple-toast-icon {
+    animation-duration: 0.01s;
+  }
 }

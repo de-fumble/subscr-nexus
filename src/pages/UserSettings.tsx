@@ -18,6 +18,7 @@ import {
   EyeOff
 } from "lucide-react";
 
+import { PremiumLoader } from "@/components/PremiumLoader";
 const UserSettings = () => {
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -148,9 +149,7 @@ const UserSettings = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="h-8 w-8 animate-spin text-accent" />
-      </div>
+      <PremiumLoader />
     );
   }
 

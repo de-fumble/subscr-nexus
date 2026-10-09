@@ -30,6 +30,7 @@ import {
 import { FloatingSupport } from "@/components/FloatingSupport";
 import { APPLE_FONT, card, pageInner, sectionLabel, pillBtn } from "@/lib/appleLayout";
 
+import { PremiumLoader } from "@/components/PremiumLoader";
 interface Organization {
   id: string;
   org_name: string;
@@ -444,11 +445,7 @@ export default function DashboardStaff() {
       <SidebarInset className="flex-1">
         <Header />
         <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-          <div className={pageInner}>
-            <div className="h-[72px] bg-black/4 dark:bg-white/4 animate-pulse rounded-[16px]" />
-            <div className="h-[200px] bg-black/4 dark:bg-white/4 animate-pulse rounded-[16px]" />
-            <div className="h-[160px] bg-black/4 dark:bg-white/4 animate-pulse rounded-[16px]" />
-          </div>
+          <PremiumLoader message="Loading staff" />
         </main>
       </SidebarInset>
     );

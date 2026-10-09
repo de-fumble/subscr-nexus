@@ -8,7 +8,6 @@ import { PremiumLoader } from "@/components/PremiumLoader";
 import { ArrowRight } from "lucide-react";
 import { FloatingSupport } from "@/components/FloatingSupport";
 import logoImage from "@/assets/logo.svg";
-import { APPLE_FONT, card, pageWrap, pageInner, sectionLabel, statValue, detailText, thCell, trRow, tdCell, tableDivider, pillBtn } from "@/lib/appleLayout";
 
 interface Organization {
   id: string;
@@ -79,33 +78,31 @@ const DashboardSetup = () => {
     }
   };
 
-  if (loading) return <PremiumLoader message="Loading setup..." />;
+  if (loading) return <PremiumLoader message="Loading setup" />;
 
   const setupComplete = (!!organization?.paystack_secret_key || !!organization?.recurra_keys_managed) && hasPlans;
 
   return (
-    <SidebarInset className="flex-1 flex flex-col">
-      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-        <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-        <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Setup</h1>
+    <SidebarInset className="flex-1 flex flex-col min-w-0">
+      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-slate-200/70 bg-white/85 px-4 backdrop-blur-xl sm:px-6">
+        <SidebarTrigger className="shrink-0 text-slate-500 transition-colors hover:text-slate-900" />
+        <h1 className="text-[15px] font-semibold tracking-tight text-slate-900">Setup</h1>
       </header>
 
-      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[650px] mx-auto px-6 pt-10 pb-16 space-y-8">
-          <div className="text-center space-y-3">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white dark:bg-[#1c1c1e] shadow-sm border border-black/5 mb-4">
-              <img 
-                src={logoImage} 
-                alt="Recurra Logo" 
-                className="h-10 w-10 object-contain rounded-full" 
-              />
+      <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto bg-slate-50">
+        <div className="mx-auto w-full max-w-3xl px-4 pb-20 pt-5 sm:px-6 sm:pt-10 md:pb-16">
+          <div className="mb-5 flex items-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out fill-mode-both sm:mb-8">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:h-14 sm:w-14">
+              <img src={logoImage} alt="Recurra Logo" className="h-8 w-8 rounded-[28%] object-cover sm:h-9 sm:w-9" />
             </div>
-            <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-black dark:text-white">
-              Welcome to {organization?.org_name || "Recurra"}
-            </h2>
-            <p className="text-[12px] text-black/40 dark:text-white/40 max-w-xs mx-auto">
-              Complete these few steps to start collecting payments.
-            </p>
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold leading-snug tracking-tight text-slate-900 break-words sm:text-2xl">
+                Welcome to {organization?.org_name || "Recurra"}
+              </h2>
+              <p className="mt-0.5 text-[13px] leading-snug text-slate-500 sm:mt-1 sm:text-sm">
+                Complete these few steps to start collecting payments.
+              </p>
+            </div>
           </div>
 
           <SetupProgressCard
@@ -117,16 +114,19 @@ const DashboardSetup = () => {
             isRecurraManaged={!!organization?.recurra_keys_managed}
           />
 
-          <div className="flex justify-center pt-2">
+          <div
+            className="mt-6 flex justify-end animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out fill-mode-both sm:mt-8"
+            style={{ animationDelay: "280ms" }}
+          >
             <button
               onClick={() => {
                 sessionStorage.setItem("setup_redirect_done", "true");
                 navigate("/dashboard", { replace: true });
               }}
-              className={pillBtn + " px-8 py-2 text-[13px] font-semibold"}
+              className="group inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-6 text-sm font-semibold text-accent-foreground transition-all duration-200 hover:bg-accent/90 active:scale-[0.98] sm:w-auto"
             >
-              {setupComplete ? "Go to Dashboard" : "Continue to Dashboard"}
-              <ArrowRight className="h-4 w-4" />
+              {setupComplete ? "Go to dashboard" : "Continue to dashboard"}
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
             </button>
           </div>
         </div>

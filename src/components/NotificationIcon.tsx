@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { Bell, Check } from "lucide-react";
+import { Bell, Check, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,6 +28,7 @@ export function NotificationIcon({ orgId }: NotificationIconProps) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
     if (!orgId) return;
@@ -123,6 +125,59 @@ export function NotificationIcon({ orgId }: NotificationIconProps) {
     }
   };
 
+  // Clearing deletes the rows, so they are gone for everyone in the organization.
+  // RLS blocks a delete silently (no error, zero rows), so we ask for the deleted
+  // ids back and only treat the clear as done when rows actually came back.
+  const clearNotification = async (notificationId: string) => {
+    const previous = notifications;
+    const next = previous.filter((n) => n.id !== notificationId);
+    setNotifications(next);
+    setUnreadCount(next.filter((n) => !n.is_read).length);
+
+    try {
+      const { data, error } = await supabase
+        .from("notifications")
+        .delete()
+        .eq("id", notificationId)
+        .select("id");
+
+      if (error) throw error;
+      if (!data || data.length === 0) throw new Error("No rows deleted");
+    } catch (error) {
+      console.error("Error clearing notification:", error);
+      setNotifications(previous);
+      setUnreadCount(previous.filter((n) => !n.is_read).length);
+      toast.error("Couldn't clear that notification");
+    }
+  };
+
+  const clearAll = async () => {
+    if (!orgId || notifications.length === 0) return;
+
+    const previous = notifications;
+    setClearing(true);
+    setNotifications([]);
+    setUnreadCount(0);
+
+    try {
+      const { data, error } = await supabase
+        .from("notifications")
+        .delete()
+        .eq("org_id", orgId)
+        .select("id");
+
+      if (error) throw error;
+      if (!data || data.length === 0) throw new Error("No rows deleted");
+    } catch (error) {
+      console.error("Error clearing notifications:", error);
+      setNotifications(previous);
+      setUnreadCount(previous.filter((n) => !n.is_read).length);
+      toast.error("Couldn't clear notifications");
+    } finally {
+      setClearing(false);
+    }
+  };
+
   if (!orgId) return null;
 
   return (
@@ -138,18 +193,31 @@ export function NotificationIcon({ orgId }: NotificationIconProps) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-80 p-0" align="end" sideOffset={8}>
-        <div className="flex items-center justify-between p-4 border-b">
+        <div className="flex items-center justify-between gap-2 p-4 border-b">
           <h3 className="font-semibold text-foreground">Notifications</h3>
-          {unreadCount > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={markAllAsRead}
-              className="h-7 text-xs"
-            >
-              Mark all as read
-            </Button>
-          )}
+          <div className="flex items-center gap-1">
+            {unreadCount > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={markAllAsRead}
+                className="h-7 px-2 text-xs"
+              >
+                Mark all as read
+              </Button>
+            )}
+            {notifications.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearAll}
+                disabled={clearing}
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+              >
+                Clear all
+              </Button>
+            )}
+          </div>
         </div>
         <ScrollArea className="h-[400px]">
           {loading ? (
@@ -166,7 +234,7 @@ export function NotificationIcon({ orgId }: NotificationIconProps) {
                 <div
                   key={notification.id}
                   className={cn(
-                    "p-4 hover:bg-muted/50 transition-colors cursor-pointer",
+                    "group p-4 hover:bg-muted/50 transition-colors cursor-pointer",
                     !notification.is_read && "bg-accent/10"
                   )}
                   onClick={() =>
@@ -198,19 +266,34 @@ export function NotificationIcon({ orgId }: NotificationIconProps) {
                         )}
                       </p>
                     </div>
-                    {!notification.is_read && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {!notification.is_read && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Mark as read"
+                          className="h-6 w-6"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            markAsRead(notification.id);
+                          }}
+                        >
+                          <Check className="h-3 w-3" />
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-6 w-6 shrink-0"
+                        aria-label="Clear notification"
+                        className="h-6 w-6 text-muted-foreground hover:text-destructive md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 transition-opacity"
                         onClick={(e) => {
                           e.stopPropagation();
-                          markAsRead(notification.id);
+                          clearNotification(notification.id);
                         }}
                       >
-                        <Check className="h-3 w-3" />
+                        <X className="h-3 w-3" />
                       </Button>
-                    )}
+                    </div>
                   </div>
                 </div>
               ))}

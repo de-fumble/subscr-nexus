@@ -58,35 +58,35 @@ const Navbar = () => {
       {/* Recurra IQ Banner - above navbar */}
       <div className="bg-accent text-accent-foreground text-center text-xs sm:text-sm py-2 px-4 w-full relative z-50">
         <a href="https://iq.recurrra.com" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity font-medium">
-          🚀 Discover Recurra IQ — AI-powered subscription intelligence
-          <ArrowRight className="h-3.5 w-3.5" />
+          🚀 Discover Recurra IQ
+          <ArrowRight className="h-3.5 w-3.5 flex-shrink-0" />
         </a>
       </div>
 
       <nav className="sticky top-0 z-50 w-full border-b border-border/40 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-        <div className="container mx-auto flex items-center justify-between px-5 md:px-6 py-3 md:py-4">
+        <div className="container mx-auto flex items-center justify-between px-6 sm:px-8 md:px-12 lg:px-16 py-3 md:py-4">
           <Link to="/" className="flex items-center gap-2.5 transition-transform duration-300 hover:scale-[1.02]">
             <img src={logoImage} alt="Recurra Logo" className="h-10 w-10 md:h-12 md:w-12 object-cover rounded-xl shadow-sm" />
             <span className="text-lg md:text-xl font-bold text-foreground">Recurra</span>
           </Link>
 
           {/* Desktop Nav */}
-          <div className="hidden items-center gap-8 md:flex">
-            <a href="/#features" className="text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
+          <div className="hidden items-center gap-5 xl:gap-8 lg:flex">
+            <a href="/#features" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
               Features
             </a>
-            <a href="/#pricing" className="text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
+            <a href="/#pricing" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
               Pricing
             </a>
-            <Link to="/about" className="text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
+            <Link to="/about" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
               About
             </Link>
-            <Link to="/verify-transaction" className="text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
+            <Link to="/verify-transaction" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
               Verify Payment
             </Link>
             <button 
               onClick={() => setIsTrackOpen(true)}
-              className="text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105"
+              className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105"
             >
               Track Transactions
             </button>
@@ -113,7 +113,7 @@ const Navbar = () => {
 
           {/* Mobile Hamburger Toggle */}
           <button
-            className="md:hidden relative z-50 flex items-center justify-center p-2 rounded-xl text-foreground hover:bg-muted/60 transition-colors focus:outline-none"
+            className="lg:hidden relative z-50 flex items-center justify-center p-2 rounded-xl text-foreground hover:bg-muted/60 transition-colors focus:outline-none"
             onClick={() => setIsOpen(!isOpen)}
             aria-label="Toggle menu"
           >
@@ -127,7 +127,7 @@ const Navbar = () => {
 
       {/* Mobile Drawer (Clean Apple-like typography & minimal layout) */}
       {mounted && createPortal(
-        <div className="md:hidden">
+        <div className="lg:hidden">
           {/* Backdrop Blur overlay */}
           <div
             className={`fixed inset-0 bg-black/40 backdrop-blur-sm z-[9998] transition-opacity duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${

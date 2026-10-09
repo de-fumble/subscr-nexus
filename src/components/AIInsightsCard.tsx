@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Sparkles, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
+import { PremiumSpinner } from "@/components/PremiumLoader";
 interface AIInsightsCardProps {
   analyticsData: {
     totalRevenue: number;
@@ -110,7 +111,7 @@ export function AIInsightsCard({ analyticsData }: AIInsightsCardProps) {
         
         {loading && (
           <div className="text-center py-8">
-            <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4 text-accent" />
+            <PremiumSpinner className="h-8 w-8 mx-auto mb-4" />
             <p className="text-muted-foreground">Analyzing your data...</p>
           </div>
         )}

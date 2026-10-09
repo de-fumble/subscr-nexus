@@ -25,7 +25,7 @@ ToastViewport.displayName = ToastPrimitives.Viewport.displayName;
 const toastVariants = cva(
   [
     // Apple Dynamic Island / notification pill
-    "apple-toast group pointer-events-auto relative flex w-full items-start gap-3 overflow-hidden",
+    "apple-toast group pointer-events-auto relative w-full pr-9",
     // Radix state animations
     "data-[state=open]:animate-apple-toast-in",
     "data-[state=closed]:animate-apple-toast-out",
@@ -35,8 +35,8 @@ const toastVariants = cva(
   {
     variants: {
       variant: {
-        default: "apple-toast--default",
-        destructive: "apple-toast--error",
+        default: "",
+        destructive: "",
       },
     },
     defaultVariants: {
