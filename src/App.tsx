@@ -78,6 +78,7 @@ import DashboardSetup from "./pages/DashboardSetup";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
 import { SignOutLoading } from "./components/SignOutLoading";
+import { RouteTransition } from "./components/RouteTransition";
 
 const AuthWrapper = ({ children }: { children: React.ReactNode }) => {
   const { isSigningOut } = useAuth();
@@ -100,6 +101,7 @@ const App = () => (
             <Toaster />
             <Sonner />
             <Analytics />
+            <RouteTransition>
             <Routes>
               <Route path="/" element={<Index />} />
               <Route path="/auth" element={<Auth />} />
@@ -173,6 +175,7 @@ const App = () => (
               <Route path="/gdpr" element={<GDPR />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
+            </RouteTransition>
             <MobileBottomNav />
           </AuthWrapper>
         </AuthProvider>

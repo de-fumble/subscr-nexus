@@ -22,6 +22,7 @@ import {
   Zap
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { usePersistedFlag } from "@/hooks/usePersistedFlag";
 import { RefundRequestDialog } from "@/components/RefundRequestDialog";
 import { AutomatePaymentDialog } from "@/components/AutomatePaymentDialog";
 import {
@@ -49,7 +50,9 @@ interface Subscription {
 const UserDashboard = () => {
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [showBalance, setShowBalance] = useState(true);
+  // Remembered on this device until the user shows the figures again
+  const [hideFigures, setHideFigures] = usePersistedFlag("recurra_hide_figures_user", false);
+  const showBalance = !hideFigures;
 
   // Subscriptions state
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -267,7 +270,7 @@ const UserDashboard = () => {
                 size="icon"
                 aria-label={showBalance ? "Hide count" : "Show count"}
                 className="h-7 w-7 rounded-full text-white/60 hover:bg-white/10 hover:text-white"
-                onClick={() => setShowBalance(!showBalance)}
+                onClick={() => setHideFigures(!hideFigures)}
               >
                 {showBalance ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </Button>

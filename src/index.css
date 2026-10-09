@@ -1033,6 +1033,34 @@ All colors MUST be HSL.
   .apple-toast-cancel:active { transform: scale(0.96); }
 }
 
+/* ── Page transition (RouteTransition) ─────────────────────────────────
+   The new page fades in. Opacity only, on purpose: a transform or filter on this
+   wrapper would make it the containing block for every fixed element inside
+   (bottom navs, overlays), and they would jump when the animation ended. */
+@keyframes route-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.route-enter {
+  animation: route-enter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Sections linked by #hash stop below the sticky navbar */
+.route-enter section[id] {
+  scroll-margin-top: 5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-enter {
+    animation-duration: 0.01s;
+  }
+}
+
 /* ── Sonner: layout and motion ─────────────────────────────────────────
    Sonner's own rules are wrapped in :where(), so these win on specificity
    alone. Position, stacking and swipe stay Sonner's; we replace the easing

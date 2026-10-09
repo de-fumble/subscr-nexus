@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DashboardSkeleton } from "@/components/DashboardSkeleton";
+import { usePersistedFlag } from "@/hooks/usePersistedFlag";
 import { SetupProgressCard } from "@/components/SetupProgressCard";
 import { NotificationIcon } from "@/components/NotificationIcon";
 import { FloatingSupport } from "@/components/FloatingSupport";
@@ -183,7 +184,8 @@ const Dashboard = () => {
   const [exportingRevenue, setExportingRevenue] = useState(false);
   const [showRevenueDetailsDialog, setShowRevenueDetailsDialog] = useState(false);
   const [showTransactionFilterDialog, setShowTransactionFilterDialog] = useState(false);
-  const [hideValues, setHideValues] = useState(false);
+  // Remembered on this device until the user shows the figures again
+  const [hideValues, setHideValues] = usePersistedFlag("recurra_hide_figures_org", false);
   const [kycApprovalNotification, setKycApprovalNotification] = useState<string | null>(null);
   const CHART_COLORS = ['hsl(var(--chart-1))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))', 'hsl(var(--chart-4))', 'hsl(var(--chart-5))', 'hsl(221, 83%, 53%)', 'hsl(262, 83%, 58%)', 'hsl(330, 81%, 60%)'];
   const failedPaymentsPieData = [{

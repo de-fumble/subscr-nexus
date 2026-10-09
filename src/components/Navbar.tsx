@@ -72,12 +72,12 @@ const Navbar = () => {
 
           {/* Desktop Nav */}
           <div className="hidden items-center gap-5 xl:gap-8 lg:flex">
-            <a href="/#features" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
+            <Link to="/#features" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
               Features
-            </a>
-            <a href="/#pricing" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
+            </Link>
+            <Link to="/#pricing" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
               Pricing
-            </a>
+            </Link>
             <Link to="/about" className="whitespace-nowrap text-sm font-medium text-muted-foreground transition-all duration-300 hover:text-foreground hover:scale-105">
               About
             </Link>
@@ -164,9 +164,9 @@ const Navbar = () => {
               </div>
 
               {navLinks.map((item, index) => (
-                <a
+                <Link
                   key={index}
-                  href={item.href}
+                  to={item.href}
                   onClick={() => setIsOpen(false)}
                   className={`block px-3 py-3 rounded-xl text-lg font-medium text-foreground/90 hover:text-foreground hover:bg-muted/60 transition-all duration-300 ${
                     isOpen ? 'translate-x-0 opacity-100' : 'translate-x-4 opacity-0'
@@ -174,7 +174,7 @@ const Navbar = () => {
                   style={{ transitionDelay: isOpen ? `${40 + index * 30}ms` : '0ms' }}
                 >
                   {item.label}
-                </a>
+                </Link>
               ))}
 
               <button

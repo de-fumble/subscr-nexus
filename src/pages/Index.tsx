@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 import logoImage from "@/assets/logo.svg";
 import dashboardPreview from "@/assets/dashboard-preview.png";
 import { SchoolFeesIllustration, CooperativeIllustration } from "@/components/UseCaseIllustrations";
+import { HeroIllustration } from "@/components/HeroIllustration";
 import BookDemoDialog from "@/components/BookDemoDialog";
 import ContactSalesDialog from "@/components/ContactSalesDialog";
 import { TeamSection } from "@/components/TeamSection";
@@ -442,11 +443,7 @@ const Index = () => {
 
           {/* Right: Hero visual, hidden on mobile, stacked under the text from md to lg */}
           <div className="hidden md:flex lg:flex-1 items-center justify-center w-full max-w-[560px] lg:max-w-[580px] xl:max-w-[640px] mx-auto lg:mx-0">
-            <img
-              src="/lovable-uploads/hero-dashboard-visual-transparent.png"
-              alt="Recurra dashboard preview"
-              className="w-full h-auto object-contain rounded-3xl"
-            />
+            <HeroIllustration />
           </div>
         </div>
       </div>
@@ -1180,9 +1177,9 @@ const Index = () => {
             <h4 className="font-semibold text-foreground mb-3 md:mb-4 text-sm md:text-base">Product</h4>
             <ul className="space-y-2 md:space-y-3">
               {footerLinks.product.map((link, index) => <li key={index} className="">
-                <a href={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link to={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
                   {link.name}
-                </a>
+                </Link>
               </li>)}
             </ul>
           </div>
@@ -1192,9 +1189,9 @@ const Index = () => {
             <h4 className="font-semibold text-foreground mb-3 md:mb-4 text-sm md:text-base">Company</h4>
             <ul className="space-y-2 md:space-y-3">
               {footerLinks.company.map((link, index) => <li key={index} className="">
-                <a href={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link to={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
                   {link.name}
-                </a>
+                </Link>
               </li>)}
             </ul>
           </div>
@@ -1204,9 +1201,9 @@ const Index = () => {
             <h4 className="font-semibold text-foreground mb-3 md:mb-4 text-sm md:text-base">Resources</h4>
             <ul className="space-y-2 md:space-y-3">
               {footerLinks.resources.map((link, index) => <li key={index} className="">
-                <a href={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link to={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
                   {link.name}
-                </a>
+                </Link>
               </li>)}
             </ul>
           </div>
@@ -1216,9 +1213,9 @@ const Index = () => {
             <h4 className="font-semibold text-foreground mb-3 md:mb-4 text-sm md:text-base">Legal</h4>
             <ul className="space-y-2 md:space-y-3">
               {footerLinks.legal.map((link, index) => <li key={index} className="">
-                <a href={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link to={link.href} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
                   {link.name}
-                </a>
+                </Link>
               </li>)}
             </ul>
           </div>
