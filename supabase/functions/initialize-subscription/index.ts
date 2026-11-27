@@ -44,11 +44,11 @@ serve(async (req) => {
 
     let paystackSecretKey: string;
     try {
-      paystackSecretKey = await resolveCollectionSecret(org?.id);
+      paystackSecretKey = await resolveCollectionSecret(org?.id, Number(plan.price) || 0);
     } catch (e) {
       if (e instanceof PaymentsNotEnabledError) {
         return new Response(
-          JSON.stringify({ error: "This organisation isn't accepting payments right now.", code: "payments_not_enabled" }),
+          JSON.stringify({ error: "This organisation isn't accepting payments right now.", code: e.code }),
           { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }

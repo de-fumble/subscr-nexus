@@ -28,6 +28,9 @@ import { getDashboardDataSource } from "@/lib/dataSource";
 import { cn } from "@/lib/utils";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { OverviewHero } from "@/components/OverviewHero";
+import { GuidedTour } from "@/components/tour/GuidedTour";
+import { RECURRA_TOUR } from "@/components/tour/recurraTour";
+import { TourCompleteDialog } from "@/components/tour/TourCompleteDialog";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import {
   AreaGradient,
@@ -202,6 +205,8 @@ const Dashboard = () => {
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [loading, setLoading] = useState(true);
   // true only on first-ever login per user account
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourDoneOpen, setTourDoneOpen] = useState(false);
   const [stats, setStats] = useState({
     totalRevenue: 0,
     recurringRevenue: 0,
@@ -896,12 +901,12 @@ const Dashboard = () => {
               onToggleHide={() => setHideValues(!hideValues)}
               onExport={handleExportRevenue}
               exporting={exportingRevenue}
-              onTour={() => toast.info("Guided tour coming soon!")}
+              onTour={() => setTourOpen(true)}
               onWhatsNew={() => toast.info("No new updates")}
             />
 
             {/* ── KPI Cards ───────────────────────────────────── */}
-            <div>
+            <div data-tour="overview-kpis">
               <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/40 dark:text-white/35 px-1 mb-2">At a Glance</p>
               <div className="stagger-rows grid grid-cols-2 lg:grid-cols-3 gap-3">
 
@@ -998,7 +1003,7 @@ const Dashboard = () => {
             </div>
 
             {/* ── Charts Row ──────────────────────────────────── */}
-            <div className="grid gap-3 grid-cols-1 lg:grid-cols-3">
+            <div data-tour="overview-collections" className="grid gap-3 grid-cols-1 lg:grid-cols-3">
 
               {/* Collections Over Time */}
               <div className={cn(panel, "lg:col-span-2 overflow-hidden flex flex-col")}>
@@ -1271,6 +1276,16 @@ const Dashboard = () => {
       {kycApprovalNotification && (
         <KYCApprovalModal notificationId={kycApprovalNotification} onClose={() => setKycApprovalNotification(null)} />
       )}
+      <GuidedTour
+        open={tourOpen}
+        steps={RECURRA_TOUR}
+        onClose={() => setTourOpen(false)}
+        onFinish={() => {
+          setTourOpen(false);
+          setTourDoneOpen(true);
+        }}
+      />
+      <TourCompleteDialog open={tourDoneOpen} onOpenChange={setTourDoneOpen} orgName={organization?.org_name} />
     </SidebarInset>
   );
 };

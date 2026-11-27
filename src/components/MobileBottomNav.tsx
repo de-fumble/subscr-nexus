@@ -53,6 +53,7 @@ export function MobileBottomNav() {
             return (
               <button
                 key={item.url}
+                data-tour={`mnav:${item.url}`}
                 type="button"
                 onClick={() => navigate(item.url)}
                 aria-current={active ? "page" : undefined}

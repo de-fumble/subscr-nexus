@@ -31,18 +31,51 @@ export async function resolvePaystackSecret(orgId: string | null | undefined): P
 }
 
 export class PaymentsNotEnabledError extends Error {
+  readonly code: string = "payments_not_enabled";
   constructor() {
     super("This organisation can't accept payments yet. It needs its own Paystack keys or Recurra's platform key.");
   }
 }
 
+/** The organisation's processing cap has been reached; payments are paused */
+export class ProcessingCapError extends PaymentsNotEnabledError {
+  readonly code = "processing_cap_reached";
+  constructor(message = "Payments are paused: this organisation has reached its processing cap.") {
+    super();
+    this.message = message;
+  }
+}
+
+/** How much of the organisation's cap is used. cap is null when there's no cap. */
+export async function getProcessingAllowance(orgId: string) {
+  const admin = adminClient();
+  const [{ data: org, error }, { data: processed, error: volumeError }] = await Promise.all([
+    admin.from("organizations").select("processing_cap").eq("id", orgId).maybeSingle(),
+    admin.rpc("org_processed_volume", { p_org_id: orgId }),
+  ]);
+  if (error || volumeError) throw new Error("Could not load payment settings");
+  const cap = org?.processing_cap == null ? null : Number(org.processing_cap);
+  const used = Number(processed ?? 0);
+  return { cap, processed: used, remaining: cap == null ? null : Math.max(0, cap - used) };
+}
+
 /**
  * The key for anything that moves money (initialising payments, charging cards,
  * creating plans). Own key first; Recurra's only when an admin assigned it.
- * Throws PaymentsNotEnabledError otherwise.
+ * Throws PaymentsNotEnabledError when neither applies, and ProcessingCapError
+ * when the cap is reached or this payment (amount, in Naira) would go over it.
  */
-export async function resolveCollectionSecret(orgId: string | null | undefined): Promise<string> {
+export async function resolveCollectionSecret(orgId: string | null | undefined, amountNaira = 0): Promise<string> {
   if (!orgId) throw new PaymentsNotEnabledError();
+
+  const { cap, remaining } = await getProcessingAllowance(orgId);
+  if (cap != null && remaining != null) {
+    if (remaining <= 0) throw new ProcessingCapError();
+    if (amountNaira > remaining) {
+      throw new ProcessingCapError("This payment would take the organisation over its processing cap, so it can't go through.");
+    }
+  }
+
   const own = await getOrgPaystackSecret(orgId);
   if (own) return own;
   const { data, error } = await adminClient().from("organizations").select("uses_platform_key").eq("id", orgId).maybeSingle();

@@ -33,6 +33,8 @@ interface Organization {
   paystack_connected: boolean;
   recurra_handling_request?: boolean;
   uses_platform_key?: boolean | null;
+  processing_cap?: number | null;
+  processed_volume?: number;
   total_plans: number;
   active_plans: number;
   active_subscribers: number;
@@ -50,6 +52,9 @@ type Sort = "newest" | "revenue" | "subscribers" | "name";
 const PAGE_SIZE = 25;
 
 function GatewayLine({ org }: { org: Organization }) {
+  if (org.processing_cap != null && (org.processed_volume ?? 0) >= Number(org.processing_cap)) {
+    return <span className="text-red-600 dark:text-red-400">Cap reached · paused</span>;
+  }
   if (org.paystack_connected) return <span>Own Paystack keys</span>;
   if (org.uses_platform_key) return <span className="text-violet-600 dark:text-violet-400">Platform key</span>;
   if (org.recurra_handling_request) return <span className="text-blue-600 dark:text-blue-400">Requested platform key</span>;

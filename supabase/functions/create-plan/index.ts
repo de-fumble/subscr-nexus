@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { PaymentsNotEnabledError, getOrgPaystackSecret, resolveCollectionSecret } from '../_shared/paystackKeys.ts'
+import { PaymentsNotEnabledError, ProcessingCapError, getOrgPaystackSecret, resolveCollectionSecret } from '../_shared/paystackKeys.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -95,10 +95,12 @@ serve(async (req) => {
       if (!(e instanceof PaymentsNotEnabledError)) throw e;
       return new Response(
         JSON.stringify({
-          error: org.recurra_handling_request
-            ? 'Plans can be created once Recurra assigns your payment keys. Your request is with the team.'
-            : 'Add your Paystack API keys in Settings, or request the Recurra platform key, before creating plans.',
-          code: 'payments_not_enabled',
+          error: e instanceof ProcessingCapError
+            ? 'Payments are paused because your organisation has reached its processing cap. Contact Recurra to raise it.'
+            : org.recurra_handling_request
+              ? 'Plans can be created once Recurra assigns your payment keys. Your request is with the team.'
+              : 'Add your Paystack API keys in Settings, or request the Recurra platform key, before creating plans.',
+          code: e.code,
           recurra_pending: !!org.recurra_handling_request,
         }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

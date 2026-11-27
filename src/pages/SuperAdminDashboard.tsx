@@ -322,7 +322,7 @@ export default function SuperAdminDashboard() {
               {
                 label: "MRR",
                 value: s.mrr,
-                info: { title: "Monthly recurring revenue", description: "Predictable monthly revenue from every active subscription across all organisations.", formula: "Σ(active_subs.amount × interval_multiplier)" },
+                info: { title: "Monthly recurring revenue", description: "Predictable monthly revenue from every active subscription across all organisations. Each counts at its monthly equivalent: a yearly plan adds a twelfth of its price.", formula: "Σ(price × charges per month)" },
               },
               { label: "ARR", value: s.mrr * 12, info: { title: "Annual run rate", description: "MRR projected over twelve months.", formula: "MRR × 12" } },
             ].map((item) => (

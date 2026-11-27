@@ -559,6 +559,9 @@ export type Database = {
           paystack_key_last4: string | null
           paystack_keys_updated_at: string | null
           uses_platform_key: boolean
+          processing_cap: number | null
+          processing_cap_updated_at: string | null
+          processing_cap_updated_by: string | null
           paystack_public_key: string | null
           recurra_handling_request: boolean | null
           recurra_keys_managed: boolean | null
@@ -594,6 +597,9 @@ export type Database = {
           paystack_key_last4?: string | null
           paystack_keys_updated_at?: string | null
           uses_platform_key?: boolean
+          processing_cap?: number | null
+          processing_cap_updated_at?: string | null
+          processing_cap_updated_by?: string | null
           paystack_public_key?: string | null
           recurra_handling_request?: boolean | null
           recurra_keys_managed?: boolean | null
@@ -629,6 +635,9 @@ export type Database = {
           paystack_key_last4?: string | null
           paystack_keys_updated_at?: string | null
           uses_platform_key?: boolean
+          processing_cap?: number | null
+          processing_cap_updated_at?: string | null
+          processing_cap_updated_by?: string | null
           paystack_public_key?: string | null
           recurra_handling_request?: boolean | null
           recurra_keys_managed?: boolean | null
@@ -1068,6 +1077,10 @@ export type Database = {
           _department: Database["public"]["Enums"]["superadmin_department"]
           _user_id: string
         }
+        Returns: boolean
+      }
+      org_cap_reached: {
+        Args: { p_org_id: string }
         Returns: boolean
       }
       has_superadmin_panel_access: {

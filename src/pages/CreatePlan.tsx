@@ -190,7 +190,7 @@ const CreatePlan = () => {
           try {
             const body = await error.context.json();
             message = body?.error;
-            if (body?.code === "payments_not_enabled") void paymentAccess.refresh();
+            if (body?.code === "payments_not_enabled" || body?.code === "processing_cap_reached") void paymentAccess.refresh();
           } catch {
             /* body wasn't JSON */
           }

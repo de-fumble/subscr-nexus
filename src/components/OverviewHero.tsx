@@ -44,7 +44,7 @@ export function OverviewHero({
   const today = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 
   return (
-    <section className="overview-hero relative isolate overflow-hidden rounded-[22px] text-white" aria-label="Overview">
+    <section data-tour="overview-hero" className="overview-hero relative isolate overflow-hidden rounded-[22px] text-white" aria-label="Overview">
       <RecurraLoop className="pointer-events-none absolute -right-[84px] -top-[76px] h-[280px] w-[280px] opacity-80 sm:-right-[90px] sm:-top-[60px] sm:h-[460px] sm:w-[460px] sm:opacity-100" />
 
       <div className="relative flex flex-col gap-10 px-5 pb-5 pt-5 sm:gap-12 sm:px-7 sm:pb-6 sm:pt-6">

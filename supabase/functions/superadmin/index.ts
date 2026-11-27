@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { PaystackKeyError, assignPlatformKey, getOrgPaystackSecret, listOrgPaystackSecrets, revokePlatformKey, saveOrgPaystackKeys } from "../_shared/paystackKeys.ts";
+import { sumMRR } from "../_shared/mrr.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -27,6 +28,7 @@ const ACTION_DEPARTMENTS: Record<string, SuperadminDepartment[]> = {
   update_api_keys: ['it_admin'],
   assign_platform_key: ['it_admin'],
   revoke_platform_key: ['it_admin'],
+  set_processing_cap: ['it_admin'],
 };
 
 const FULL_SUPERADMIN_ACTIONS = new Set([
@@ -208,6 +210,10 @@ serve(async (req) => {
         result = await assignPlatformKeyAction(supabase, user.id, params.org_id);
         break;
 
+      case 'set_processing_cap':
+        result = await setProcessingCap(supabase, user.id, params.org_id, params.cap);
+        break;
+
       case 'revoke_platform_key':
         result = await revokePlatformKeyAction(supabase, user.id, params.org_id, params.reason);
         break;
@@ -281,24 +287,13 @@ async function fetchPaystackData(paystackKey: string) {
 }
 
 // Calculate MRR from subscriptions - normalize all intervals to monthly
+/** Active subscriptions at their monthly equivalent; same rule as the organisation's own analytics */
 function calculateMRR(subscriptions: any[]) {
-  const activeSubscriptions = subscriptions.filter(s => s.status === 'active');
-  
-  return activeSubscriptions.reduce((sum, sub) => {
-    const amount = (sub.amount || 0) / 100; // Convert kobo to naira
-    const interval = sub.plan?.interval || 'monthly';
-    
-    // Normalize to monthly
-    switch (interval) {
-      case 'daily': return sum + (amount * 30);
-      case 'weekly': return sum + (amount * 4);
-      case 'monthly': return sum + amount;
-      case 'quarterly': return sum + (amount / 3);
-      case 'biannually': return sum + (amount / 6);
-      case 'annually': return sum + (amount / 12);
-      default: return sum + amount;
-    }
-  }, 0);
+  return sumMRR(
+    subscriptions
+      .filter((s) => s.status === 'active')
+      .map((s) => ({ price: (s.amount || 0) / 100, interval: s.plan?.interval })),
+  );
 }
 
 async function getAllOrganizations(supabase: any) {
@@ -326,6 +321,10 @@ async function getAllOrganizations(supabase: any) {
 
   // Keys stay server-side: looked up here, used for Paystack calls, never returned
   const secrets = await listOrgPaystackSecrets();
+
+  // Money Recurra has processed per org, for the processing cap
+  const { data: volumes } = await supabase.rpc('org_processed_volumes');
+  const processedByOrg = new Map<string, number>(((volumes as any[]) || []).map((v: any) => [v.org_id, Number(v.processed) || 0]));
 
   // Get detailed stats for each org from Paystack
   const orgsWithStats = await Promise.all(organizations.map(async (org: any) => {
@@ -357,6 +356,7 @@ async function getAllOrganizations(supabase: any) {
     return {
       ...org,
       paystack_connected: paystackConnected,
+      processed_volume: processedByOrg.get(org.id) ?? 0,
       total_plans: planCountByOrg[org.id] || 0,
       active_plans: activePlanCountByOrg[org.id] || 0,
       active_subscribers: activeSubscribers,
@@ -424,8 +424,10 @@ async function getOrganizationDetails(supabase: any, orgId: string, dataSource: 
     .eq('org_id', orgId)
     .order('created_at', { ascending: false });
 
+  const { data: processedVolume } = await supabase.rpc('org_processed_volume', { p_org_id: orgId });
+
   return {
-    organization: org,
+    organization: { ...org, processed_volume: Number(processedVolume) || 0 },
     plans: plans || [],
     subscribers: localSubscribers,
     live_subscribers: liveSubscribers,
@@ -1644,6 +1646,42 @@ async function revokePlatformKeyAction(supabase: any, actorId: string, orgId: st
   });
 
   return { success: true, accepting_payments: stillAcceptingPayments };
+}
+
+/**
+ * Sets the most money (Naira) Recurra will process for an organisation.
+ * cap = null removes it. Payments pause once processed volume reaches the cap.
+ */
+async function setProcessingCap(supabase: any, actorId: string, orgId: string, cap: unknown) {
+  if (!orgId) throw new PaystackKeyError("Missing organisation.");
+  let value: number | null = null;
+  if (cap !== null && cap !== undefined && cap !== '') {
+    value = Math.round(Number(cap) * 100) / 100;
+    if (!Number.isFinite(value) || value < 0) throw new PaystackKeyError("Enter a cap of ₦0 or more.");
+    if (value > 999_999_999_999) throw new PaystackKeyError("That cap is too large.");
+  }
+
+  const { data: before, error: readError } = await supabase.from('organizations').select('processing_cap').eq('id', orgId).maybeSingle();
+  if (readError || !before) throw new Error('Organisation not found');
+
+  const { error } = await supabase
+    .from('organizations')
+    .update({ processing_cap: value, processing_cap_updated_at: new Date().toISOString(), processing_cap_updated_by: actorId })
+    .eq('id', orgId);
+  if (error) throw error;
+
+  const { data: processed } = await supabase.rpc('org_processed_volume', { p_org_id: orgId });
+  const processedVolume = Number(processed) || 0;
+
+  await supabase.from('audit_logs').insert({
+    actor_id: actorId,
+    action: value === null ? 'remove_processing_cap' : 'set_processing_cap',
+    entity_type: 'organization',
+    entity_id: orgId,
+    details: { previous_cap: before.processing_cap == null ? null : Number(before.processing_cap), new_cap: value, processed_volume: processedVolume },
+  });
+
+  return { success: true, processing_cap: value, processed_volume: processedVolume, paused: value !== null && processedVolume >= value };
 }
 
 async function listTeamMembers(supabase: any) {

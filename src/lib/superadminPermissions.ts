@@ -53,6 +53,7 @@ export const ACTION_DEPARTMENTS: Record<string, SuperadminDepartment[]> = {
   update_api_keys: ['it_admin'],
   assign_platform_key: ['it_admin'],
   revoke_platform_key: ['it_admin'],
+  set_processing_cap: ['it_admin'],
 };
 
 export function matchRoutePermission(pathname: string): string | null {

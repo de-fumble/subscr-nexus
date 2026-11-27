@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolvePaystackSecret } from "../_shared/paystackKeys.ts";
+import { sumMRR } from "../_shared/mrr.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -127,7 +128,7 @@ serve(async (req) => {
     // Get organization's subscription plan codes
     const { data: orgPlans } = await supabase
       .from("subscription_plans")
-      .select("id, paystack_plan_code, name, price")
+      .select("id, paystack_plan_code, name, price, interval")
       .eq("org_id", org.id);
 
     const orgPlanCodes = new Set(orgPlans?.map(p => p.paystack_plan_code) || []);
@@ -1061,12 +1062,15 @@ serve(async (req) => {
       const transactionCount = localExportTransactions.length;
       const failedSubscribers = subscribers.filter((s: any) => s.status === "attention").length;
       const activeSubscribersCount = subscribers.filter((s: any) => s.status === "active").length;
-      const recurringRevenue = subscribers
-        .filter((s: any) => s.status === "active")
-        .reduce((sum: number, s: any) => {
-          const plan = orgPlans?.find((p: any) => p.id === s.plan_id);
-          return sum + Number(plan?.price || 0);
-        }, 0);
+      // MRR: each active subscription at its monthly equivalent (yearly price / 12, etc.)
+      const recurringRevenue = sumMRR(
+        subscribers
+          .filter((s: any) => s.status === "active")
+          .map((s: any) => {
+            const plan = orgPlans?.find((p: any) => p.id === s.plan_id);
+            return { price: Number(plan?.price || 0), interval: plan?.interval };
+          }),
+      );
 
       const revenueTrend = monthlyNetRevenue(localExportTransactions);
       const monthlyRevenue: { [key: string]: number } = Object.fromEntries(revenueTrend.map((m) => [m.month, m.revenue]));
@@ -1155,9 +1159,12 @@ serve(async (req) => {
       };
     }).sort((a, b) => b.count - a.count);
 
-    const recurringRevenue = orgSubscriptions
-      .filter((sub: any) => sub.status === "active")
-      .reduce((sum: number, sub: any) => sum + (sub.amount / 100), 0);
+    // MRR: each active subscription at its monthly equivalent (yearly price / 12, etc.)
+    const recurringRevenue = sumMRR(
+      orgSubscriptions
+        .filter((sub: any) => sub.status === "active")
+        .map((sub: any) => ({ price: (sub.amount || 0) / 100, interval: sub.plan?.interval })),
+    );
 
     // Revenue by plan — slices add up to net revenue
     const chartData = revenueSummary.byPlan.map((p) => ({ plan: p.plan, revenue: p.net }));

@@ -128,7 +128,7 @@ export function SidebarNavMenuItem({
   );
 
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem data-tour={item.url ? `nav:${item.url}` : undefined}>
       {isExpanded ? (
         <Tooltip delayDuration={300}>
           <TooltipTrigger asChild>{menuButton}</TooltipTrigger>

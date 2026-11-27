@@ -98,7 +98,7 @@ const Pay = () => {
             /* body wasn't JSON */
           }
         }
-        if (body?.code === "payments_not_enabled") {
+        if (body?.code === "payments_not_enabled" || body?.code === "processing_cap_reached") {
           setOrganization((org) => (org ? { ...org, accepting_payments: false } : org));
           return;
         }

@@ -8,8 +8,13 @@ import { cn } from "@/lib/utils";
 import type { PaymentAccess } from "@/hooks/usePaymentAccess";
 import { primaryActionClass, secondaryActionClass, sheetDescriptionClass, sheetTitleClass } from "./paymentKit";
 
-const copy = (requested: boolean) =>
-  requested
+const copy = (requested: boolean, access?: PaymentAccess) =>
+  access?.capReached
+    ? {
+        title: "Payments are paused",
+        body: `You've reached your processing limit${access.cap != null ? ` of ₦${access.cap.toLocaleString("en-NG")}` : ""}. Customers can't pay and new plans or links can't be created until Recurra raises it. Contact Recurra support.`,
+      }
+    : requested
     ? {
         title: "Waiting for Recurra",
         body: "You've asked for the Recurra platform key. Once the team assigns it you can create plans and take payments. You can also add your own Paystack keys now.",
@@ -22,6 +27,13 @@ const copy = (requested: boolean) =>
 function Actions({ access, onDone, stacked }: { access: PaymentAccess; onDone?: () => void; stacked?: boolean }) {
   const navigate = useNavigate();
   const [sending, setSending] = useState(false);
+  if (access.capReached) {
+    return onDone ? (
+      <button type="button" onClick={onDone} className={primaryActionClass}>
+        Got it
+      </button>
+    ) : null;
+  }
 
   const request = async () => {
     setSending(true);
@@ -61,8 +73,8 @@ function Actions({ access, onDone, stacked }: { access: PaymentAccess; onDone?: 
 /** Inline banner for pages where plans or payment links would be created */
 export function PaymentsLockedNotice({ access, className }: { access: PaymentAccess; className?: string }) {
   if (access.loading || access.accepting) return null;
-  const { title, body } = copy(access.requested);
-  const Icon = access.requested ? Clock : Lock;
+  const { title, body } = copy(access.requested, access);
+  const Icon = access.requested && !access.capReached ? Clock : Lock;
   return (
     <section
       role="status"
@@ -85,8 +97,8 @@ export function PaymentsLockedNotice({ access, className }: { access: PaymentAcc
 
 /** Shown in place of a create form when the organisation can't take payments */
 export function PaymentsLockedDialog({ open, onOpenChange, access }: { open: boolean; onOpenChange: (open: boolean) => void; access: PaymentAccess }) {
-  const { title, body } = copy(access.requested);
-  const Icon = access.requested ? Clock : Lock;
+  const { title, body } = copy(access.requested, access);
+  const Icon = access.requested && !access.capReached ? Clock : Lock;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent sheetOnMobile className="sm:max-w-[420px] dark:bg-[#1c1c1e]" style={{ fontFamily: APPLE_FONT }}>

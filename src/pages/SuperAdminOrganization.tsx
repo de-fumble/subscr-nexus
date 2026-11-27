@@ -40,6 +40,7 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { ConfirmDialog, ReasonDialog } from "@/components/AdminDialogs";
 import { OrgPaymentsTab, type OrgPaymentsData } from "@/components/superadmin/OrgPaymentsTab";
+import { ProcessingCapPanel } from "@/components/superadmin/ProcessingCapPanel";
 import {
   AdminPage,
   EmptyState,
@@ -285,6 +286,19 @@ export default function SuperAdminOrganization() {
     }
   };
 
+  const handleSaveCap = async (cap: number | null) => {
+    try {
+      const result = await invokeSuperadmin("set_processing_cap", { org_id: orgId, cap });
+      toast.success(
+        cap === null ? "Cap removed" : result?.paused ? `Cap set to ${naira(cap)}. Payments are paused.` : `Cap set to ${naira(cap)}`,
+      );
+      fetchData();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Couldn't save the cap");
+      throw error;
+    }
+  };
+
   const handleSuspend = async (reason: string) => {
     setActionLoading(true);
     try {
@@ -379,6 +393,7 @@ export default function SuperAdminOrganization() {
       eyebrow={
         <span className="flex flex-wrap items-center gap-2">
           {org.is_suspended ? <StatusPill tone="critical">Suspended</StatusPill> : <StatusPill tone="positive">Active</StatusPill>}
+          {org.processing_cap != null && (org.processed_volume ?? 0) >= Number(org.processing_cap) && <StatusPill tone="critical">Cap reached</StatusPill>}
           <span>{gateway}</span>
         </span>
       }
@@ -490,6 +505,15 @@ export default function SuperAdminOrganization() {
           ))}
         </dl>
       </Panel>
+
+      <ProcessingCapPanel
+        orgName={org.org_name}
+        processed={Number(org.processed_volume) || 0}
+        cap={org.processing_cap == null ? null : Number(org.processing_cap)}
+        updatedAt={org.processing_cap_updated_at}
+        canEdit={canAction("set_processing_cap")}
+        onSave={handleSaveCap}
+      />
 
       {/* ── Sections ──────────────────────────────────────────── */}
       <div className="-mx-4 overflow-x-auto px-4 scrollbar-hide sm:mx-0 sm:px-0">

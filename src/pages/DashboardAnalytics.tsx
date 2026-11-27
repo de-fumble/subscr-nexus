@@ -241,8 +241,8 @@ export default function DashboardAnalytics() {
                 <p className="text-[13px] font-medium text-black/50 dark:text-white/50">Revenue this month</p>
                 <Explain
                   title="Current month revenue"
-                  description="Everything collected in the current calendar month, from subscriptions and one-time payments."
-                  formula="Σ(transactions paid this month)"
+                  description="Everything paid to you this calendar month, from subscriptions and one-time payments, minus refunds on those payments. The change compares it with last month."
+                  formula="Σ(payments this month) − refunds on them"
                 />
               </div>
               <p
@@ -262,8 +262,8 @@ export default function DashboardAnalytics() {
                   MRR
                   <Explain
                     title="Monthly recurring revenue"
-                    description="What your active subscriptions bring in each month, at their current prices."
-                    formula="Σ(price of each active subscription)"
+                    description="What your active subscriptions bring in each month. Each one counts at its monthly equivalent: a yearly plan adds a twelfth of its price, a weekly plan about 4.33 times its price."
+                    formula="Σ(price × charges per month) for active subscriptions"
                   />
                 </dt>
                 <dd className="text-[17px] font-semibold tracking-[-0.02em] text-black tabular-nums dark:text-white" title={formatNaira(stats.mrr)}>
@@ -275,8 +275,8 @@ export default function DashboardAnalytics() {
                   Lifetime
                   <Explain
                     title="Lifetime revenue"
-                    description="Everything collected since your organisation joined, from subscriptions and one-time payments."
-                    formula="Σ(subscription txns) + Σ(one-time payments)"
+                    description="Everything paid to you since you joined, from subscriptions and one-time payments, minus refunds. The same figure as Total revenue on the Overview."
+                    formula="Σ(all payments) − Σ(refunds)"
                   />
                 </dt>
                 <dd className="text-[17px] font-semibold tracking-[-0.02em] text-black tabular-nums dark:text-white" title={formatNaira(stats.totalRevenue)}>
@@ -332,7 +332,13 @@ export default function DashboardAnalytics() {
             label="Active subscribers"
             value={<AnimatedNumber value={stats.activeSubscribers} />}
             detail={stats.subscriberGrowth ? `${stats.subscriberGrowth > 0 ? "+" : ""}${stats.subscriberGrowth}% growth` : "Steady"}
-            corner={<Explain title="Active subscribers" description="Subscribers whose subscription is currently active." />}
+            corner={
+              <Explain
+                title="Active subscribers"
+                description="Subscriptions that are currently active. Growth compares today's count with the number at the end of last month."
+                formula="(active now − end of last month) ÷ end of last month × 100"
+              />
+            }
           />
           <StatTile
             icon={UserPlus}
@@ -350,8 +356,8 @@ export default function DashboardAnalytics() {
             corner={
               <Explain
                 title="Average revenue per user"
-                description="The average monthly recurring revenue from each active subscriber."
-                formula="MRR ÷ active subscribers"
+                description="What each subscriber brought in, on average, per month. Worked out for every month with revenue, using that month's average number of subscribers, then averaged."
+                formula="avg of (month revenue ÷ avg subscribers that month)"
               />
             }
           />
@@ -360,12 +366,12 @@ export default function DashboardAnalytics() {
             tone={stats.churnRate > 10 ? "warning" : "accent"}
             label="Churn rate"
             value={<AnimatedNumber value={stats.churnRate} format={(v) => `${Math.round(v * 10) / 10}%`} />}
-            detail="Cancelled or lapsed"
+            detail="Lost this month"
             corner={
               <Explain
                 title="Churn rate"
-                description="The share of all subscribers you've ever had who have cancelled or not renewed."
-                formula="(cancelled ÷ all-time subscribers) × 100"
+                description="The share of subscribers you had at the start of this month who cancelled, stopped renewing or hit a payment problem during it."
+                formula="(lost this month ÷ subscribers at start of month) × 100"
               />
             }
           />

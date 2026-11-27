@@ -15,11 +15,14 @@ export const platformKeyRequested = (org: PaymentAccessFlags | null | undefined)
 
 /** The database refuses plans and payment links for organisations that can't take payments */
 export const isPaymentsNotEnabledError = (error: unknown) =>
-  /payments are not enabled|payments_not_enabled/i.test(String((error as { message?: string })?.message ?? error ?? ""));
+  /payments are not enabled|payments_not_enabled|processing cap|processing_cap_reached/i.test(String((error as { message?: string })?.message ?? error ?? ""));
 
 export interface PaymentAccess {
   loading: boolean;
   accepting: boolean;
+  /** Has keys, but Recurra's processing cap is reached */
+  capReached: boolean;
+  cap: number | null;
   requested: boolean;
   /** Asks Recurra for the platform key */
   request: () => Promise<void>;
@@ -27,17 +30,24 @@ export interface PaymentAccess {
 }
 
 export function usePaymentAccess(orgId: string | null | undefined): PaymentAccess {
-  const [flags, setFlags] = useState<PaymentAccessFlags | null>(null);
+  const [flags, setFlags] = useState<(PaymentAccessFlags & { processing_cap?: number | null }) | null>(null);
+  const [capReached, setCapReached] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     if (!orgId) return;
     const { data } = await supabase
       .from("organizations")
-      .select("paystack_connected, uses_platform_key, recurra_handling_request")
+      .select("paystack_connected, uses_platform_key, recurra_handling_request, processing_cap")
       .eq("id", orgId)
       .maybeSingle();
     setFlags(data ?? null);
+    if (data?.processing_cap != null) {
+      const { data: reached } = await supabase.rpc("org_cap_reached", { p_org_id: orgId });
+      setCapReached(!!reached);
+    } else {
+      setCapReached(false);
+    }
     setLoading(false);
   }, [orgId]);
 
@@ -52,5 +62,13 @@ export function usePaymentAccess(orgId: string | null | undefined): PaymentAcces
     setFlags((f) => ({ ...(f ?? {}), recurra_handling_request: true }));
   }, [orgId]);
 
-  return { loading: loading && !!orgId, accepting: acceptsPayments(flags), requested: platformKeyRequested(flags), request, refresh };
+  return {
+    loading: loading && !!orgId,
+    accepting: acceptsPayments(flags) && !capReached,
+    capReached: acceptsPayments(flags) && capReached,
+    cap: flags?.processing_cap == null ? null : Number(flags.processing_cap),
+    requested: platformKeyRequested(flags),
+    request,
+    refresh,
+  };
 }
