@@ -20,6 +20,8 @@ import { z } from "zod";
 import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 
 import { useOrgRole } from "@/hooks/useOrgRole";
+import { PaymentsLockedNotice } from "@/components/payments/PaymentsLocked";
+import { usePaymentAccess } from "@/hooks/usePaymentAccess";
 import { logAuditEvent } from "@/utils/auditLogger";
 
 const planSchema = z.object({
@@ -36,7 +38,7 @@ interface Organization {
   org_name: string;
   email: string;
   logo_url?: string | null;
-  paystack_secret_key?: string | null;
+  paystack_connected?: boolean | null;
   paystack_public_key?: string | null;
   recurra_handling_request?: boolean | null;
   recurra_keys_managed?: boolean | null;
@@ -52,7 +54,8 @@ const CreatePlan = () => {
   const [userEmail, setUserEmail] = useState<string | undefined>();
   const [planCount, setPlanCount] = useState(0);
   const [paystackConnected, setPaystackConnected] = useState(false);
-  const [isPendingKeys, setIsPendingKeys] = useState(false);
+  const paymentAccess = usePaymentAccess(organization?.id);
+  const paymentsLocked = !!organization && !paymentAccess.loading && !paymentAccess.accepting;
   const [formData, setFormData] = useState({
     name: "",
     price: "",
@@ -82,7 +85,7 @@ const CreatePlan = () => {
       let orgId = null;
       const { data: ownedOrg } = await supabase
         .from("organizations")
-        .select("id, org_name, email, logo_url, paystack_secret_key, paystack_public_key, recurra_handling_request, recurra_keys_managed")
+        .select("id, org_name, email, logo_url, paystack_connected, paystack_public_key, recurra_handling_request, recurra_keys_managed")
         .eq("user_id", user.id)
         .maybeSingle();
 
@@ -99,7 +102,7 @@ const CreatePlan = () => {
         if (membership) {
           const { data: memberOrg } = await supabase
             .from("organizations")
-            .select("id, org_name, email, logo_url, paystack_secret_key, paystack_public_key, recurra_handling_request, recurra_keys_managed")
+            .select("id, org_name, email, logo_url, paystack_connected, paystack_public_key, recurra_handling_request, recurra_keys_managed")
             .eq("id", membership.org_id)
             .maybeSingle();
 
@@ -109,8 +112,7 @@ const CreatePlan = () => {
       }
 
       setOrganization(orgData);
-      setPaystackConnected(!!(orgData?.paystack_secret_key && orgData?.paystack_public_key));
-      setIsPendingKeys(!!(orgData?.recurra_handling_request && !orgData?.recurra_keys_managed));
+      setPaystackConnected(!!(orgData?.paystack_connected && orgData?.paystack_public_key));
 
       // Get plan count
       if (orgId) {
@@ -182,7 +184,18 @@ const CreatePlan = () => {
 
       if (error) {
         console.error("Error creating plan:", error);
-        toast.error(error.message || "Failed to create plan");
+        // Show the function's own message (e.g. payments not enabled), not "non-2xx status"
+        let message: string | undefined;
+        if ("context" in error && error.context instanceof Response) {
+          try {
+            const body = await error.context.json();
+            message = body?.error;
+            if (body?.code === "payments_not_enabled") void paymentAccess.refresh();
+          } catch {
+            /* body wasn't JSON */
+          }
+        }
+        toast.error(message || error.message || "Failed to create plan", { duration: 6000 });
         return;
       }
 
@@ -232,7 +245,7 @@ const CreatePlan = () => {
           <div className="mb-6">
             <p className="text-muted-foreground">Set up a new recurring payment plan for your subscribers</p>
           </div>
-          {!paystackConnected && planCount >= MAX_PLANS_WITHOUT_PAYSTACK && !isPendingKeys && (
+          {!paystackConnected && planCount >= MAX_PLANS_WITHOUT_PAYSTACK && !paymentsLocked && (
             <Alert variant="destructive" className="mb-6">
               <AlertTriangle className="h-4 w-4" />
               <AlertTitle>Plan limit reached</AlertTitle>
@@ -244,7 +257,7 @@ const CreatePlan = () => {
             </Alert>
           )}
 
-          {!paystackConnected && planCount < MAX_PLANS_WITHOUT_PAYSTACK && planCount >= MAX_PLANS_WITHOUT_PAYSTACK - 1 && !isPendingKeys && (
+          {!paystackConnected && planCount < MAX_PLANS_WITHOUT_PAYSTACK && planCount >= MAX_PLANS_WITHOUT_PAYSTACK - 1 && !paymentsLocked && (
             <Alert className="mb-6 border-amber-500/50 bg-amber-500/10">
               <AlertTriangle className="h-4 w-4 text-amber-500" />
               <AlertTitle className="text-amber-600">Limited plans remaining</AlertTitle>
@@ -256,19 +269,13 @@ const CreatePlan = () => {
             </Alert>
           )}
 
-          {isPendingKeys ? (
-            <Card className="mx-auto max-w-2xl p-8 text-center border-amber-500/20 bg-amber-500/5">
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 mx-auto mb-5">
-                <Loader2 className="h-8 w-8 text-amber-500 animate-spin" />
-              </div>
-              <h2 className="text-xl font-bold mb-2">Secure Keys Being Assigned</h2>
-              <p className="text-muted-foreground mb-6">
-                Plans cannot be created until the system is done assigning secure keys. This usually takes a short while.
-              </p>
-              <Button onClick={() => navigate("/plans")}>
+          {paymentsLocked ? (
+            <div className="mx-auto max-w-2xl space-y-4">
+              <PaymentsLockedNotice access={paymentAccess} />
+              <Button variant="outline" onClick={() => navigate("/plans")}>
                 Return to Plans
               </Button>
-            </Card>
+            </div>
           ) : (
             <Card className="mx-auto max-w-2xl p-8 bg-card border border-border shadow-sm">
               <form onSubmit={handleSubmit} className="space-y-6">

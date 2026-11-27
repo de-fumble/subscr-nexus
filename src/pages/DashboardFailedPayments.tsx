@@ -1,50 +1,54 @@
 import { useState, useEffect, useMemo } from "react";
-import { PremiumLoader, PremiumSpinner } from "@/components/PremiumLoader";
-import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
-import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
-import { useOrgRole } from "@/hooks/useOrgRole";
 import { toast } from "sonner";
+import * as XLSX from "xlsx";
 import {
   AlertTriangle,
-  RefreshCw,
-  CreditCard,
-  AlertCircle,
-  Search,
-  X,
-  Download,
-  ChevronLeft,
-  ChevronRight,
-  ShieldCheck,
-  History,
-  Sparkles,
   CheckCircle2,
-  Loader2
+  CircleSlash,
+  CreditCard,
+  Download,
+  History,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Wallet,
+  X,
 } from "lucide-react";
-import * as XLSX from "xlsx";
+import { supabase } from "@/integrations/supabase/client";
+import { cn } from "@/lib/utils";
+import { PremiumLoader } from "@/components/PremiumLoader";
 import { FloatingSupport } from "@/components/FloatingSupport";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import logoSvg from "@/assets/logo.svg";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { SidebarInset } from "@/components/ui/sidebar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { CopyGlyph, useCopy } from "@/components/payments/paymentKit";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { APPLE_FONT, card, pageWrap, pageInner, sectionLabel, statValue, detailText, thCell, trRow, tdCell, tableDivider, pillBtn } from "@/lib/appleLayout";
+  EmptyState,
+  Initials,
+  PageBody,
+  PageHeader,
+  Pager,
+  Panel,
+  SearchField,
+  StatTile,
+  StatusPill,
+  formatDate,
+  headerIconButton,
+  headerSecondaryButton,
+  listDivider,
+  naira,
+  rowPrimaryButton,
+  tableCell,
+  tableHeadCell,
+  tableRow,
+} from "@/components/pageKit";
 
 const ITEMS_PER_PAGE = 30;
-
-const getInitials = (name: string | null | undefined) => {
-  if (!name) return "??";
-  return name
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .substring(0, 2);
-};
+const MAX_RETRIES = 3;
 
 interface FailedPayment {
   id: string;
@@ -82,50 +86,49 @@ interface Organization {
   org_name: string;
   email: string;
   logo_url?: string | null;
-  paystack_secret_key?: string | null;
+  paystack_connected?: boolean | null;
 }
+
+type StatusFilter = "all" | "failed" | "abandoned";
+type View = "history" | "recovery";
+
+const getDefaultFailureReason = (status: string): string => {
+  if (status === "abandoned") return "Customer left checkout before paying";
+  if (status === "failed") return "Card declined or insufficient funds";
+  if (status === "cancelled") return "Subscription cancelled by customer";
+  return "Payment failed for an unknown reason";
+};
+
+const fieldClass =
+  "h-9 w-full rounded-[10px] bg-black/[0.05] px-3 text-base text-black outline-none transition-[background-color,box-shadow] duration-150 ease-apple focus:bg-white focus:shadow-[0_0_0_3px_hsl(var(--accent)/0.15),0_0_0_1px_hsl(var(--accent)/0.4)] sm:text-[13px] dark:bg-white/[0.08] dark:text-white";
 
 const DashboardFailedPayments = () => {
   const navigate = useNavigate();
-  const { role, canAccessSettings } = useOrgRole();
   const [organization, setOrganization] = useState<Organization | null>(null);
-  const [userEmail, setUserEmail] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [failedPayments, setFailedPayments] = useState<FailedPayment[]>([]);
-  const [statusFilter, setStatusFilter] = useState<"all" | "failed" | "abandoned">("all");
-  const [searchName, setSearchName] = useState("");
-  const [searchReference, setSearchReference] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [planFilter, setPlanFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
-  const [activeTab, setActiveTab] = useState<"history" | "recovery">("history");
-
-  const uniquePlans = useMemo(() => {
-    const plans = new Set<string>();
-    failedPayments.forEach(p => {
-      if (p.plan_name) plans.add(p.plan_name);
-    });
-    return Array.from(plans).sort();
-  }, [failedPayments]);
+  const [view, setView] = useState<View>("history");
   const [retryQueue, setRetryQueue] = useState<RetryQueueItem[]>([]);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [queueLoading, setQueueLoading] = useState(false);
-  const [expandedReasons, setExpandedReasons] = useState<Set<string>>(new Set());
 
-  const toggleReason = (id: string) => {
-    const newExpanded = new Set(expandedReasons);
-    if (newExpanded.has(id)) {
-      newExpanded.delete(id);
-    } else {
-      newExpanded.add(id);
-    }
-    setExpandedReasons(newExpanded);
-  };
+  const uniquePlans = useMemo(() => {
+    const plans = new Set<string>();
+    failedPayments.forEach((p) => p.plan_name && plans.add(p.plan_name));
+    return Array.from(plans).sort();
+  }, [failedPayments]);
 
   useEffect(() => {
     fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchData = async () => {
@@ -135,12 +138,11 @@ const DashboardFailedPayments = () => {
         navigate("/auth");
         return;
       }
-      setUserEmail(user.email);
 
       let orgData = null;
       const { data: ownedOrg } = await supabase
         .from("organizations")
-        .select("id, org_name, email, logo_url, paystack_secret_key")
+        .select("id, org_name, email, logo_url, paystack_connected")
         .eq("user_id", user.id)
         .maybeSingle();
 
@@ -155,7 +157,7 @@ const DashboardFailedPayments = () => {
         if (membership) {
           const { data: staffOrg } = await supabase
             .from("organizations")
-            .select("id, org_name, email, logo_url, paystack_secret_key")
+            .select("id, org_name, email, logo_url, paystack_connected")
             .eq("id", membership.org_id)
             .maybeSingle();
           orgData = staffOrg;
@@ -168,8 +170,7 @@ const DashboardFailedPayments = () => {
       }
 
       setOrganization(orgData);
-      await fetchFailedPayments(orgData);
-      await fetchRetryQueue(orgData);
+      await Promise.all([fetchFailedPayments(orgData), fetchRetryQueue(orgData)]);
     } catch (error) {
       console.error("Error:", error);
       toast.error("Failed to load data");
@@ -179,21 +180,19 @@ const DashboardFailedPayments = () => {
   };
 
   const fetchFailedPayments = async (org: Organization) => {
-    if (!org?.paystack_secret_key) {
+    if (!org?.paystack_connected) {
       toast.error("Paystack keys not configured");
       return;
     }
 
     try {
       const { data, error } = await supabase.functions.invoke("fetch-paystack-analytics", {
-        body: {
-          orgId: org.id,
-          action: "failed_transactions"
-        },
+        body: { orgId: org.id, action: "failed_transactions" },
       });
 
       if (error) throw error;
 
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const payments: FailedPayment[] = (data?.failedTransactions || []).map((txn: any) => ({
         id: txn.id?.toString() || txn.reference,
         email: txn.customer?.email || "Unknown",
@@ -216,17 +215,13 @@ const DashboardFailedPayments = () => {
       toast.error("Failed to load failed payments");
     }
   };
-  
+
   const fetchRetryQueue = async (org: Organization) => {
     setQueueLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke("retry-failed-payments", {
-        body: {
-          orgId: org.id,
-          action: "status"
-        },
+        body: { orgId: org.id, action: "status" },
       });
-
       if (error) throw error;
       setRetryQueue(data?.retryQueue || []);
     } catch (error) {
@@ -236,18 +231,22 @@ const DashboardFailedPayments = () => {
     }
   };
 
+  const refresh = async () => {
+    if (!organization) return;
+    setRefreshing(true);
+    await Promise.all([fetchFailedPayments(organization), fetchRetryQueue(organization)]);
+    setRefreshing(false);
+  };
+
   const handleRetry = async (subscriberId: string, queueItemId: string) => {
     setRetryingId(queueItemId);
     try {
       const { data, error } = await supabase.functions.invoke("retry-failed-payments", {
-        body: {
-          subscriberId,
-          action: "retry_one"
-        },
+        body: { subscriberId, action: "retry_one" },
       });
 
       if (error) throw error;
-      
+
       if (data.success) {
         toast.success(data.message);
         if (organization) {
@@ -266,51 +265,28 @@ const DashboardFailedPayments = () => {
     }
   };
 
-  const getDefaultFailureReason = (status: string): string => {
-    if (status === "abandoned") return "Customer abandoned checkout";
-    if (status === "failed") return "Payment failed - Card declined or insufficient funds";
-    if (status === "cancelled") return "Subscription cancelled by user";
-    return "Payment failed - Unknown reason";
-  };
-
+  const query = search.trim().toLowerCase();
   const filteredPayments = useMemo(() => {
     return failedPayments.filter((payment) => {
-      if (statusFilter === "failed" && payment.status !== "failed") return false;
-      if (statusFilter === "abandoned" && payment.status !== "abandoned") return false;
-
+      if (statusFilter !== "all" && payment.status !== statusFilter) return false;
       if (planFilter !== "all" && payment.plan_name !== planFilter) return false;
-
-      if (searchName) {
-        const nameMatch = payment.customer_name?.toLowerCase().includes(searchName.toLowerCase());
-        const emailMatch = payment.email.toLowerCase().includes(searchName.toLowerCase());
-        if (!nameMatch && !emailMatch) return false;
+      if (query) {
+        const haystack = `${payment.customer_name || ""} ${payment.email} ${payment.reference}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
       }
-
-      if (searchReference) {
-        if (!payment.reference.toLowerCase().includes(searchReference.toLowerCase())) return false;
-      }
-
-      if (dateFrom) {
-        const paymentDate = new Date(payment.failed_at);
-        const fromDate = new Date(dateFrom);
-        if (paymentDate < fromDate) return false;
-      }
-
+      if (dateFrom && new Date(payment.failed_at) < new Date(dateFrom)) return false;
       if (dateTo) {
-        const paymentDate = new Date(payment.failed_at);
         const toDate = new Date(dateTo);
         toDate.setHours(23, 59, 59, 999);
-        if (paymentDate > toDate) return false;
+        if (new Date(payment.failed_at) > toDate) return false;
       }
-
       return true;
     });
-  }, [failedPayments, statusFilter, planFilter, searchName, searchReference, dateFrom, dateTo]);
+  }, [failedPayments, statusFilter, planFilter, query, dateFrom, dateTo]);
 
-  // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, planFilter, searchName, searchReference, dateFrom, dateTo]);
+  }, [statusFilter, planFilter, query, dateFrom, dateTo]);
 
   const totalPages = Math.ceil(filteredPayments.length / ITEMS_PER_PAGE);
   const paginatedPayments = useMemo(() => {
@@ -318,20 +294,22 @@ const DashboardFailedPayments = () => {
     return filteredPayments.slice(start, start + ITEMS_PER_PAGE);
   }, [filteredPayments, currentPage]);
 
-  const failedCount = useMemo(() => failedPayments.filter(p => p.status === "failed").length, [failedPayments]);
-  const abandonedCount = useMemo(() => failedPayments.filter(p => p.status === "abandoned").length, [failedPayments]);
+  const failed = failedPayments.filter((p) => p.status === "failed");
+  const abandonedCount = failedPayments.filter((p) => p.status === "abandoned").length;
+  const atRisk = failed.reduce((sum, p) => sum + (p.amount || 0), 0);
+  const readyToRetry = retryQueue.filter((item) => item.has_authorization && item.retry_count < MAX_RETRIES);
+  const recoverable = readyToRetry.reduce((sum, item) => sum + (item.amount || 0), 0);
+
+  const extraFilterCount = (planFilter !== "all" ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0);
+  const hasActiveFilters = statusFilter !== "all" || !!query || extraFilterCount > 0;
 
   const clearFilters = () => {
     setStatusFilter("all");
-    setSearchName("");
-    setSearchReference("");
+    setSearch("");
     setDateFrom("");
     setDateTo("");
     setPlanFilter("all");
-    setCurrentPage(1);
   };
-
-  const hasActiveFilters = statusFilter !== "all" || searchName || searchReference || dateFrom || dateTo || planFilter !== "all";
 
   const handleExportToExcel = () => {
     if (filteredPayments.length === 0) {
@@ -343,531 +321,571 @@ const DashboardFailedPayments = () => {
     try {
       const exportData = filteredPayments.map((payment) => ({
         "Customer Name": payment.customer_name || "Unknown",
-        "Email": payment.email,
+        Email: payment.email,
         "Amount (₦)": payment.amount,
-        "Plan": payment.plan_name,
-        "Status": payment.status.charAt(0).toUpperCase() + payment.status.slice(1),
+        Plan: payment.plan_name,
+        Status: payment.status.charAt(0).toUpperCase() + payment.status.slice(1),
         "Failure Reason": payment.failure_reason || "Unknown",
         "Failed Date": new Date(payment.failed_at).toLocaleDateString(),
-        "Reference": payment.reference,
+        Reference: payment.reference,
       }));
 
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(exportData);
-      ws["!cols"] = [
-        { wch: 20 }, { wch: 30 }, { wch: 12 }, { wch: 20 },
-        { wch: 12 }, { wch: 40 }, { wch: 12 }, { wch: 25 },
-      ];
-
+      ws["!cols"] = [{ wch: 20 }, { wch: 30 }, { wch: 12 }, { wch: 20 }, { wch: 12 }, { wch: 40 }, { wch: 12 }, { wch: 25 }];
       XLSX.utils.book_append_sheet(wb, ws, "Failed Payments");
-      const filename = `failed-payments-${statusFilter}-${new Date().toISOString().split("T")[0]}.xlsx`;
-      XLSX.writeFile(wb, filename);
-      toast.success(`Exported ${filteredPayments.length} payment(s)`);
-    } catch (error) {
+      XLSX.writeFile(wb, `failed-payments-${statusFilter}-${new Date().toISOString().split("T")[0]}.xlsx`);
+      toast.success(`Exported ${filteredPayments.length} payment${filteredPayments.length === 1 ? "" : "s"}`);
+    } catch {
       toast.error("Failed to export");
     } finally {
       setExporting(false);
     }
   };
 
-  const getStatusText = (status: string) => {
-    if (status === "abandoned") return <span className="text-[12px] font-medium text-black/40 dark:text-white/40">Abandoned</span>;
-    if (status === "failed") return <span className="text-[12px] font-semibold text-red-500">Failed</span>;
-    return <span className="text-[12px] text-black/50">{status}</span>;
-  };
-
-  const getFailureIcon = (reason: string) => {
-    if (reason.toLowerCase().includes("insufficient")) {
-      return <CreditCard className="h-3.5 w-3.5 text-red-500" />;
-    }
-    return <AlertTriangle className="h-3.5 w-3.5 text-black/30 dark:text-white/30" />;
-  };
+  const header = (
+    <PageHeader
+      title="Failed Payments"
+      actions={
+        organization && (
+          <>
+            <button onClick={refresh} disabled={refreshing} className={headerIconButton} aria-label="Refresh" title="Refresh">
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+            </button>
+            <button
+              onClick={handleExportToExcel}
+              disabled={exporting || filteredPayments.length === 0}
+              className={cn(headerSecondaryButton, "w-8 px-0 sm:w-auto sm:px-3.5")}
+              aria-label="Export to Excel"
+            >
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">Export</span>
+            </button>
+          </>
+        )
+      }
+    />
+  );
 
   if (loading) {
     return (
-      <SidebarInset className="flex-1 flex flex-col">
-        <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-          <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-          <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Failed Payments</h1>
-        </header>
-        <PremiumLoader message="Loading payments..." />
+      <SidebarInset className="flex flex-1 flex-col">
+        {header}
+        <PremiumLoader message="Loading payments" variant="list" />
         <FloatingSupport />
       </SidebarInset>
     );
   }
 
   return (
-    <SidebarInset className="flex-1 flex flex-col">
-      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-        <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-        <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em] flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-red-500" />
-          Failed Payments
-        </h1>
-        <div className="ml-auto flex items-center gap-2">
-          <button onClick={handleExportToExcel} disabled={exporting || filteredPayments.length === 0} className={pillBtn}>
-            <Download className="w-3 h-3" /> Export
-          </button>
-          <button onClick={() => organization && fetchFailedPayments(organization)} className={pillBtn}>
-            <RefreshCw className="w-3 h-3" /> Refresh
-          </button>
+    <SidebarInset className="flex flex-1 flex-col">
+      {header}
+
+      <PageBody>
+        {/* ── Summary ─────────────────────────────────────────── */}
+        <section className="stagger-rows grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatTile
+            icon={Wallet}
+            tone={atRisk > 0 ? "critical" : "neutral"}
+            label="Revenue at risk"
+            value={<AnimatedNumber value={atRisk} format={naira} />}
+            detail={`Across ${failed.length} failed charge${failed.length === 1 ? "" : "s"}`}
+          />
+          <StatTile
+            icon={AlertTriangle}
+            tone={failed.length > 0 ? "critical" : "neutral"}
+            label="Failed"
+            value={<AnimatedNumber value={failed.length} />}
+            detail="Declined by the bank"
+            onClick={() => {
+              setView("history");
+              setStatusFilter("failed");
+            }}
+          />
+          <StatTile
+            icon={CircleSlash}
+            label="Abandoned"
+            value={<AnimatedNumber value={abandonedCount} />}
+            detail="Left at checkout"
+            onClick={() => {
+              setView("history");
+              setStatusFilter("abandoned");
+            }}
+          />
+          <StatTile
+            icon={RotateCcw}
+            tone="accent"
+            label="Recoverable"
+            value={<AnimatedNumber value={recoverable} format={naira} />}
+            detail={`${readyToRetry.length} ready to retry`}
+            onClick={() => setView("recovery")}
+          />
+        </section>
+
+        {/* ── View switch ─────────────────────────────────────── */}
+        <div className="flex items-center justify-between gap-3">
+          <SegmentedControl<View>
+            label="View"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "history", label: "History" },
+              {
+                value: "recovery",
+                label: (
+                  <span className="flex items-center gap-1.5">
+                    Recovery
+                    {retryQueue.length > 0 && (
+                      <span className="min-w-[16px] rounded-full bg-red-500 px-1 text-center text-[10px] font-semibold leading-4 text-white tabular-nums">
+                        {retryQueue.length}
+                      </span>
+                    )}
+                  </span>
+                ),
+              },
+            ]}
+            className="[&_button]:px-4 [&_button]:py-1.5 [&_button]:text-[12px]"
+          />
         </div>
-      </header>
 
-      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
-          
-          {/* Tabs Navigation */}
-          <div className="flex border-b border-black/5 dark:border-white/5">
-            <button
-              onClick={() => setActiveTab("history")}
-              className={`px-4 py-2 text-[13px] font-medium transition-colors relative ${
-                activeTab === "history" 
-                ? "text-black dark:text-white border-b-2 border-black dark:border-white" 
-                : "text-black/40 dark:text-white/40 hover:text-black dark:hover:text-white"
-              }`}
-            >
-              Transaction History
-            </button>
-            <button
-              onClick={() => setActiveTab("recovery")}
-              className={`px-4 py-2 text-[13px] font-medium transition-colors relative flex items-center gap-2 ${
-                activeTab === "recovery" 
-                ? "text-black dark:text-white border-b-2 border-black dark:border-white" 
-                : "text-black/40 dark:text-white/40 hover:text-black dark:hover:text-white"
-              }`}
-            >
-              Recovery Queue
-              {retryQueue.length > 0 && (
-                <span className="bg-red-500 text-white rounded-full px-1.5 py-0.5 text-[9px] font-bold">
-                  {retryQueue.length}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {activeTab === "history" ? (
-            <div className="space-y-6">
-              {/* Quick Status Filters */}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => setStatusFilter("all")}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-medium transition-all ${
-                    statusFilter === "all"
-                      ? "bg-black dark:bg-white text-white dark:text-black"
-                      : "bg-black/5 dark:bg-white/6 text-black/60 dark:text-white/60 hover:bg-black/10"
-                  }`}
-                >
-                  All ({failedPayments.length})
-                </button>
-                <button
-                  onClick={() => setStatusFilter("failed")}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-medium transition-all ${
-                    statusFilter === "failed"
-                      ? "bg-red-500 text-white"
-                      : "bg-black/5 dark:bg-white/6 text-black/60 dark:text-white/60 hover:bg-black/10"
-                  }`}
-                >
-                  Failed ({failedCount})
-                </button>
-                <button
-                  onClick={() => setStatusFilter("abandoned")}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-medium transition-all ${
-                    statusFilter === "abandoned"
-                      ? "bg-black dark:bg-white text-white dark:text-black"
-                      : "bg-black/5 dark:bg-white/6 text-black/60 dark:text-white/60 hover:bg-black/10"
-                  }`}
-                >
-                  Abandoned ({abandonedCount})
-                </button>
+        <div key={view} className="animate-rise-in">
+          {view === "history" ? (
+            <Panel bodyClassName="min-w-0">
+              <div className="flex items-center gap-2 border-b border-black/[0.05] px-4 py-3 sm:px-5 dark:border-white/[0.06]">
+                <SearchField value={search} onChange={setSearch} placeholder="Name, email or reference" className="min-w-0 flex-1 sm:max-w-xs" />
+                <div className="ml-auto hidden sm:block">
+                  <SegmentedControl<StatusFilter>
+                    label="Status"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={[
+                      { value: "all", label: "All" },
+                      { value: "failed", label: "Failed" },
+                      { value: "abandoned", label: "Abandoned" },
+                    ]}
+                  />
+                </div>
+                <FilterPopover
+                  count={extraFilterCount}
+                  plans={uniquePlans}
+                  plan={planFilter}
+                  onPlan={setPlanFilter}
+                  from={dateFrom}
+                  to={dateTo}
+                  onFrom={setDateFrom}
+                  onTo={setDateTo}
+                />
               </div>
 
-              {/* Filters Card */}
-              <div className={`${card} p-5`}>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-semibold text-black/35 dark:text-white/35 uppercase tracking-wider">Name / Email</span>
-                    <div className="relative">
-                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-black/30 dark:text-white/30" />
-                      <input
-                        placeholder="Search..."
-                        value={searchName}
-                        onChange={(e) => setSearchName(e.target.value)}
-                        className="pl-8 h-8 w-full text-[13px] bg-[#f5f5f7] dark:bg-[#000] rounded-[8px] border-none focus:outline-none focus:ring-1 focus:ring-black/10"
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-semibold text-black/35 dark:text-white/35 uppercase tracking-wider">Reference</span>
-                    <input
-                      placeholder="Search ref..."
-                      value={searchReference}
-                      onChange={(e) => setSearchReference(e.target.value)}
-                      className="h-8 w-full text-[13px] px-3 bg-[#f5f5f7] dark:bg-[#000] rounded-[8px] border-none focus:outline-none focus:ring-1 focus:ring-black/10"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-semibold text-black/35 dark:text-white/35 uppercase tracking-wider">From Date</span>
-                    <input
-                      type="date"
-                      value={dateFrom}
-                      onChange={(e) => setDateFrom(e.target.value)}
-                      className="h-8 w-full text-[13px] px-3 bg-[#f5f5f7] dark:bg-[#000] rounded-[8px] border-none focus:outline-none focus:ring-1 focus:ring-black/10"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-semibold text-black/35 dark:text-white/35 uppercase tracking-wider">To Date</span>
-                    <input
-                      type="date"
-                      value={dateTo}
-                      onChange={(e) => setDateTo(e.target.value)}
-                      className="h-8 w-full text-[13px] px-3 bg-[#f5f5f7] dark:bg-[#000] rounded-[8px] border-none focus:outline-none focus:ring-1 focus:ring-black/10"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-semibold text-black/35 dark:text-white/35 uppercase tracking-wider">Plan</span>
-                    <Select value={planFilter} onValueChange={setPlanFilter}>
-                      <SelectTrigger className="w-full h-8 text-[12px] bg-[#f5f5f7] dark:bg-[#000] border-none rounded-[8px]">
-                        <SelectValue placeholder="All Plans" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Plans</SelectItem>
-                        {uniquePlans.map(plan => (
-                          <SelectItem key={plan} value={plan}>{plan}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-                {hasActiveFilters && (
-                  <div className="flex items-center justify-between mt-4 pt-4 border-t border-black/5">
-                    <p className="text-[12px] text-black/40">
-                      Showing {filteredPayments.length} of {failedPayments.length} payments
-                    </p>
-                    <button onClick={clearFilters} className="text-[11px] font-medium text-black/45 dark:text-white/45 flex items-center gap-1">
-                      <X className="h-3 w-3" /> Clear filters
-                    </button>
-                  </div>
-                )}
+              {/* Status filter on phones sits on its own row, full width */}
+              <div className="border-b border-black/[0.05] px-4 py-2.5 sm:hidden dark:border-white/[0.06]">
+                <SegmentedControl<StatusFilter>
+                  label="Status"
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={[
+                    { value: "all", label: `All ${failedPayments.length}` },
+                    { value: "failed", label: `Failed ${failed.length}` },
+                    { value: "abandoned", label: `Abandoned ${abandonedCount}` },
+                  ]}
+                  className="flex w-full [&_button]:flex-1"
+                />
               </div>
 
-              {/* Payments List */}
-              {filteredPayments.length === 0 ? (
-                <div className={`${card} p-12 text-center`}>
-                  <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-black/5 dark:bg-white/8">
-                    <CreditCard className="h-6 w-6 text-black/40 dark:text-white/40" />
-                  </div>
-                  <h4 className="text-[14px] font-semibold mb-1">No Failed Payments</h4>
-                  <p className="text-[12px] text-black/30 max-w-xs mx-auto">
-                    All your subscribers' payments are up to date.
-                  </p>
-                </div>
-              ) : (
-                <div className={card}>
-                  {/* Desktop Table View */}
-                  <div className="hidden md:block overflow-x-auto w-full">
-                    <table className="w-full text-left whitespace-nowrap">
-                      <thead className="border-b border-black/5 dark:border-white/5">
-                        <tr>
-                          <th className={thCell}>Customer</th>
-                          <th className={thCell}>Reference</th>
-                          <th className={thCell}>Plan</th>
-                          <th className={`${thCell} text-right`}>Amount</th>
-                          <th className={thCell}>Status</th>
-                          <th className={thCell}>Reason</th>
-                          <th className={`${thCell} text-right`}>Date</th>
-                        </tr>
-                      </thead>
-                      <tbody className={tableDivider}>
-                        {paginatedPayments.map((payment) => (
-                          <tr key={payment.id} className={trRow}>
-                            <td className={tdCell}>
-                              <div className="flex flex-col">
-                                <span className="text-[13px] font-medium text-black dark:text-white">{payment.customer_name || "Unknown"}</span>
-                                <span className="text-[11px] text-black/35 dark:text-white/35">{payment.email}</span>
-                              </div>
-                            </td>
-                            <td className={tdCell}>
-                              <span className="text-[11px] text-black/40 dark:text-white/40">{payment.reference}</span>
-                            </td>
-                            <td className={`${tdCell} text-[12px] text-black/50 dark:text-white/50`}>{payment.plan_name}</td>
-                            <td className={`${tdCell} text-right text-[13px] font-semibold text-black dark:text-white`}>₦{payment.amount.toLocaleString()}</td>
-                            <td className={tdCell}>{getStatusText(payment.status)}</td>
-                            <td className={`${tdCell} max-w-[220px] truncate text-black/50 dark:text-white/50 text-[12px]`} title={payment.failure_reason || "Unknown error"}>
-                              <div className="flex items-center gap-1.5">
-                                {getFailureIcon(payment.failure_reason || "")}
-                                <span className="truncate">{payment.failure_reason || "Unknown error"}</span>
-                              </div>
-                            </td>
-                            <td className={`${tdCell} text-right text-[12px] text-black/35 dark:text-white/35`}>
-                              {new Date(payment.failed_at).toLocaleDateString()}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {/* Mobile List View */}
-                  <div className={`grid gap-0 md:hidden ${tableDivider}`}>
-                    {paginatedPayments.map((payment) => (
-                      <div
-                        key={payment.id}
-                        className="p-4 space-y-2"
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="flex flex-col min-w-0 pr-2">
-                            <p className="text-[13px] font-medium text-black dark:text-white truncate">{payment.customer_name || "Unknown"}</p>
-                            <p className="text-[11px] text-black/35 dark:text-white/35 truncate">{payment.email}</p>
-                          </div>
-                          <div className="shrink-0">
-                            {getStatusText(payment.status)}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between text-[12px]">
-                          <span className="font-semibold text-black dark:text-white">₦{payment.amount.toLocaleString()}</span>
-                          <span className="text-black/35 dark:text-white/35">{new Date(payment.failed_at).toLocaleDateString()}</span>
-                        </div>
-
-                        <div className="p-2.5 rounded-[8px] bg-red-500/5 border border-red-500/10 flex items-start gap-2">
-                          <div className="mt-0.5 shrink-0">
-                            {getFailureIcon(payment.failure_reason || "")}
-                          </div>
-                          <p className="text-[11px] text-black/45 dark:text-white/45 leading-normal line-clamp-2">
-                            {payment.failure_reason || "Unknown error"}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Pagination */}
-                  {totalPages > 1 && (
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 border-t border-black/5 dark:border-white/5">
-                      <p className="text-[12px] text-black/40">
-                        Showing {(currentPage - 1) * ITEMS_PER_PAGE + 1}–{Math.min(currentPage * ITEMS_PER_PAGE, filteredPayments.length)} of {filteredPayments.length}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                          disabled={currentPage === 1}
-                          className="flex items-center justify-center p-1.5 rounded-full border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-40"
-                        >
-                          <ChevronLeft className="h-4 w-4" />
-                        </button>
-                        <span className="text-[12px] font-semibold">
-                          {currentPage} / {totalPages}
-                        </span>
-                        <button
-                          onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                          disabled={currentPage === totalPages}
-                          className="flex items-center justify-center p-1.5 rounded-full border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-40"
-                        >
-                          <ChevronRight className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {/* Recovery Banner */}
-              <div className={`${card} p-6 relative overflow-hidden`}>
-                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                  <div className="flex items-start gap-4">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black/5 dark:bg-white/8 overflow-hidden p-1.5">
-                      <img src={logoSvg} alt="Recurra Logo" className="h-full w-full object-contain rounded-full" />
-                    </div>
-                    <div>
-                      <h4 className="text-[14px] font-semibold text-black dark:text-white flex items-center gap-2">
-                        Manual Recovery Center
-                      </h4>
-                      <p className="mt-1 text-[12px] text-black/40 dark:text-white/40 max-w-xl leading-relaxed">
-                        Intelligent recovery engine matched <span className="font-semibold text-black dark:text-white">{retryQueue.length}</span> recoverable failures. 
-                        Manually trigger retries for subscribers with saved payment methods.
-                      </p>
-                    </div>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 gap-3 shrink-0">
-                    <div className="flex flex-col px-4 py-2 rounded-[12px] bg-black/[0.015] dark:bg-white/[0.02] border border-black/5 dark:border-white/5 shadow-sm">
-                      <span className="text-[9px] uppercase tracking-widest text-black/35 dark:text-white/35 font-bold mb-1">Potential Recovery</span>
-                      <span className="text-[16px] font-bold text-black dark:text-white leading-none">
-                        ₦{retryQueue.reduce((sum, sub) => sum + (sub.amount || 0), 0).toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="flex flex-col px-4 py-2 rounded-[12px] bg-black/[0.015] dark:bg-white/[0.02] border border-black/5 dark:border-white/5 shadow-sm">
-                      <span className="text-[9px] uppercase tracking-widest text-black/35 dark:text-white/35 font-bold mb-1">Queue Status</span>
-                      <span className="text-[16px] font-bold text-black dark:text-white leading-none">
-                        {retryQueue.filter(s => s.has_authorization).length} 
-                        <span className="text-[10px] font-medium text-black/30 dark:text-white/30 ml-1">Ready</span>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {queueLoading ? (
-                <div className="flex flex-col items-center justify-center py-20 bg-black/[0.01] rounded-2xl border border-dashed border-black/10 dark:border-white/10">
-                  <PremiumSpinner className="h-6 w-6 mb-3" />
-                  <p className="text-[12px] font-medium text-black/40">Synchronizing recovery queue...</p>
-                </div>
-              ) : retryQueue.length === 0 ? (
-                <div className={`${card} flex flex-col items-center justify-center py-20 text-center`}>
-                  <div className="relative mb-4">
-                    <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-black/5 dark:bg-white/8 shadow-sm">
-                      <CheckCircle2 className="h-7 w-7 text-emerald-500" />
-                    </div>
-                  </div>
-                  <h4 className="text-[14px] font-semibold mb-1">Recovery Queue Clear</h4>
-                  <p className="text-[12px] text-black/30 max-w-xs mx-auto mb-6">
-                    All your subscribers are currently in good standing. No recoverable failures detected.
-                  </p>
-                  <button 
-                    className={pillBtn}
-                    onClick={() => organization && fetchRetryQueue(organization)}
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    Check for Updates
+              {hasActiveFilters && (
+                <div className="flex items-center justify-between gap-3 bg-black/[0.015] px-4 py-2 text-[12px] sm:px-5 dark:bg-white/[0.02]">
+                  <span className="text-black/50 tabular-nums dark:text-white/45">
+                    {filteredPayments.length.toLocaleString()} of {failedPayments.length.toLocaleString()} payments
+                  </span>
+                  <button onClick={clearFilters} className="flex items-center gap-1 font-medium text-accent transition-opacity hover:opacity-70">
+                    <X className="h-3 w-3" strokeWidth={2.5} /> Clear
                   </button>
                 </div>
+              )}
+
+              {filteredPayments.length === 0 ? (
+                failedPayments.length === 0 ? (
+                  <EmptyState
+                    icon={CheckCircle2}
+                    tone="positive"
+                    title="No failed payments"
+                    description="Every charge has gone through. Declined or abandoned payments will appear here."
+                  />
+                ) : (
+                  <EmptyState
+                    icon={SlidersHorizontal}
+                    title="No matches"
+                    description="Nothing fits these filters. Try a different search or clear them."
+                    action={
+                      <button onClick={clearFilters} className={headerSecondaryButton}>
+                        Clear filters
+                      </button>
+                    }
+                  />
+                )
               ) : (
-                <div className={card}>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
+                <>
+                  {/* Desktop */}
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full">
                       <thead>
-                        <tr className="border-b border-black/5 dark:border-white/5">
-                          <th className={thCell}>Subscriber Identity</th>
-                          <th className={thCell}>Current Plan</th>
-                          <th className={`${thCell} text-right`}>Recovery Amount</th>
-                          <th className={`${thCell} text-center`}>Retry Attempts</th>
-                          <th className={thCell}>Failed Transaction</th>
-                          <th className={thCell}>Reason</th>
-                          <th className={thCell}>Status Details</th>
-                          <th className={`${thCell} text-right`}>Action</th>
+                        <tr className="border-b border-black/[0.05] dark:border-white/[0.06]">
+                          <th className={tableHeadCell}>Customer</th>
+                          <th className={cn(tableHeadCell, "text-right")}>Amount</th>
+                          <th className={tableHeadCell}>Status</th>
+                          <th className={tableHeadCell}>Reason</th>
+                          <th className={cn(tableHeadCell, "hidden lg:table-cell")}>Reference</th>
+                          <th className={cn(tableHeadCell, "text-right")}>Date</th>
                         </tr>
                       </thead>
-                      <tbody className={tableDivider}>
-                        {retryQueue.map((sub) => {
-                          const queueItemId = sub.id;
-                          const subscriberId = sub.subscriber_id || sub.id;
-                          return (
-                          <tr key={queueItemId} className={trRow}>
-                            <td className={tdCell}>
-                              <div className="flex items-center gap-3">
-                                <Avatar className="h-8 w-8 rounded-xl shrink-0">
-                                  <AvatarFallback className="bg-black/5 dark:bg-white/8 text-black/50 dark:text-white/50 text-[10px] font-bold rounded-xl">
-                                    {getInitials(sub.customer_name)}
-                                  </AvatarFallback>
-                                </Avatar>
-                                <div className="flex flex-col min-w-0">
-                                  <span className="text-[13px] font-medium text-black dark:text-white truncate max-w-[180px]">
-                                    {sub.customer_name || "Anonymous Subscriber"}
-                                  </span>
-                                  <span className="text-[10px] text-black/35 dark:text-white/35">
-                                    {sub.email}
-                                  </span>
+                      <tbody className={listDivider}>
+                        {paginatedPayments.map((payment) => (
+                          <tr key={payment.id} className={tableRow}>
+                            <td className={tableCell}>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <Initials name={payment.customer_name || payment.email} className="h-8 w-8 text-[11px]" />
+                                <div className="min-w-0">
+                                  <p className="max-w-[200px] truncate text-[13px] font-medium text-black dark:text-white">
+                                    {payment.customer_name || payment.email.split("@")[0]}
+                                  </p>
+                                  <p className="max-w-[200px] truncate text-[11px] text-black/40 dark:text-white/40">
+                                    {payment.plan_name}
+                                  </p>
                                 </div>
                               </div>
                             </td>
-                            <td className={tdCell}>
-                              <span className="text-black/50 dark:text-white/50 font-medium text-[12px]">{sub.plan_name}</span>
+                            <td className={cn(tableCell, "whitespace-nowrap text-right text-[13px] font-semibold text-black tabular-nums dark:text-white")}>
+                              {naira(payment.amount)}
                             </td>
-                            <td className={`${tdCell} text-right`}>
-                              <span className="font-semibold text-black dark:text-white text-[13px]">₦{sub.amount.toLocaleString()}</span>
+                            <td className={tableCell}>
+                              <PaymentStatus status={payment.status} />
                             </td>
-                            <td className={`${tdCell} text-center`}>
-                              <div className="inline-flex flex-col items-center gap-1">
-                                <div className="flex gap-1">
-                                  {[1, 2, 3].map((i) => (
-                                    <div 
-                                      key={i} 
-                                      className={`h-1 w-4 rounded-full transition-all duration-300 ${
-                                        i <= (sub.retry_count || 0) 
-                                        ? "bg-red-500/80" 
-                                        : "bg-black/10 dark:bg-white/10"
-                                      }`} 
-                                    />
-                                  ))}
-                                </div>
-                                <span className="text-[9px] font-semibold text-black/25 dark:text-white/25 uppercase tracking-wider">
-                                  {sub.retry_count || 0} OF 3
-                                </span>
-                              </div>
-                            </td>
-                            <td className={tdCell}>
-                              <div className="flex flex-col min-w-0">
-                                <span className="text-[10px] text-black/40 dark:text-white/40 truncate max-w-[180px]">
-                                  {sub.reference || "No reference"}
-                                </span>
-                                <span className="text-[10px] text-black/30 dark:text-white/30">
-                                  {sub.payment_failed_at
-                                    ? new Date(sub.payment_failed_at).toLocaleDateString()
-                                    : "Unknown time"}
-                                </span>
-                              </div>
-                            </td>
-                            <td className={tdCell}>
-                              <div 
-                                className={`flex items-start gap-1.5 text-black/45 dark:text-white/45 cursor-pointer max-w-[180px]`}
-                                onClick={() => toggleReason(queueItemId)}
+                            <td className={tableCell}>
+                              <p
+                                className="max-w-[260px] truncate text-[12px] text-black/55 dark:text-white/50"
+                                title={payment.failure_reason || undefined}
                               >
-                                <div className="mt-0.5 shrink-0">
-                                  {getFailureIcon(sub.failure_reason || "")}
-                                </div>
-                                <span className={`text-[11px] leading-tight ${expandedReasons.has(queueItemId) ? "whitespace-normal" : "truncate"}`}>
-                                  {sub.failure_reason || "Unknown error"}
-                                </span>
-                              </div>
+                                {payment.failure_reason || "Unknown"}
+                              </p>
                             </td>
-                            <td className={tdCell}>
-                              <div className="flex flex-col gap-1">
-                                {sub.has_authorization ? (
-                                  <span className="text-[10px] text-emerald-600 font-semibold uppercase tracking-wider">Ready to Recover</span>
-                                ) : (
-                                  <span className="text-[10px] text-black/30 dark:text-white/30 font-semibold uppercase tracking-wider">No Auth Token</span>
-                                )}
-                                <div className="flex items-center gap-1 text-[10px] text-black/30 dark:text-white/30">
-                                  <History className="h-3 w-3" />
-                                  {sub.last_retry_at 
-                                    ? `Tried ${new Date(sub.last_retry_at).toLocaleDateString()}` 
-                                    : 'No attempts'
-                                  }
-                                </div>
-                              </div>
+                            <td className={cn(tableCell, "hidden lg:table-cell")}>
+                              <ReferenceChip reference={payment.reference} />
                             </td>
-                            <td className={`${tdCell} text-right`}>
-                              <button
-                                onClick={() => handleRetry(subscriberId, queueItemId)}
-                                disabled={retryingId === queueItemId || !sub.has_authorization || sub.retry_count >= 3}
-                                className={`text-[11px] font-semibold tracking-[-0.01em] bg-black dark:bg-white text-white dark:text-black rounded-full px-3.5 py-1.5 transition-all disabled:opacity-40`}
-                              >
-                                {retryingId === queueItemId ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : sub.retry_count >= 3 ? (
-                                  "Limit Reached"
-                                ) : (
-                                  "Retry Now"
-                                )}
-                              </button>
+                            <td className={cn(tableCell, "whitespace-nowrap text-right text-[12px] text-black/45 tabular-nums dark:text-white/40")}>
+                              {formatDate(payment.failed_at)}
                             </td>
                           </tr>
-                        )})}
+                        ))}
                       </tbody>
                     </table>
                   </div>
-                </div>
+
+                  {/* Phones */}
+                  <ul className={cn("md:hidden", listDivider)}>
+                    {paginatedPayments.map((payment) => (
+                      <li key={payment.id} className="flex gap-3 px-4 py-3.5">
+                        <Initials name={payment.customer_name || payment.email} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <p className="truncate text-[14px] font-medium text-black dark:text-white">
+                              {payment.customer_name || payment.email.split("@")[0]}
+                            </p>
+                            <p className="shrink-0 text-[14px] font-semibold text-black tabular-nums dark:text-white">{naira(payment.amount)}</p>
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-black/50 dark:text-white/45">
+                            {payment.failure_reason || "Unknown"}
+                          </p>
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <PaymentStatus status={payment.status} />
+                            <span className="text-[11px] text-black/40 tabular-nums dark:text-white/35">{formatDate(payment.failed_at)}</span>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <Pager
+                    page={currentPage}
+                    pageCount={totalPages}
+                    onPage={setCurrentPage}
+                    total={filteredPayments.length}
+                    pageSize={ITEMS_PER_PAGE}
+                  />
+                </>
               )}
-            </div>
+            </Panel>
+          ) : (
+            <RecoveryView
+              queue={retryQueue}
+              loading={queueLoading}
+              retryingId={retryingId}
+              recoverable={recoverable}
+              readyCount={readyToRetry.length}
+              onRetry={handleRetry}
+              onCheck={() => organization && fetchRetryQueue(organization)}
+            />
           )}
         </div>
-        <FloatingSupport />
-      </main>
+      </PageBody>
+      <FloatingSupport />
     </SidebarInset>
   );
 };
+
+// ── Pieces ────────────────────────────────────────────────────────────────
+
+function PaymentStatus({ status }: { status: string }) {
+  if (status === "failed") return <StatusPill tone="critical">Failed</StatusPill>;
+  if (status === "abandoned") return <StatusPill tone="neutral">Abandoned</StatusPill>;
+  return <StatusPill tone="warning">{status.charAt(0).toUpperCase() + status.slice(1)}</StatusPill>;
+}
+
+function ReferenceChip({ reference }: { reference: string }) {
+  const { copied, copy } = useCopy();
+  return (
+    <button
+      type="button"
+      onClick={() => copy(reference)}
+      title="Copy reference"
+      className="group inline-flex max-w-[170px] items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 font-mono text-[11px] text-black/45 transition-colors hover:bg-black/[0.04] hover:text-black/75 dark:text-white/40 dark:hover:bg-white/[0.06] dark:hover:text-white/75"
+    >
+      <span className="truncate">{reference}</span>
+      <CopyGlyph copied={copied} className={cn("h-3 w-3 transition-opacity", copied ? "text-accent opacity-100" : "opacity-0 group-hover:opacity-100")} />
+    </button>
+  );
+}
+
+interface FilterPopoverProps {
+  count: number;
+  plans: string[];
+  plan: string;
+  onPlan: (plan: string) => void;
+  from: string;
+  to: string;
+  onFrom: (value: string) => void;
+  onTo: (value: string) => void;
+}
+
+function FilterPopover({ count, plans, plan, onPlan, from, to, onFrom, onTo }: FilterPopoverProps) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          className={cn(
+            headerSecondaryButton,
+            "relative w-8 px-0 data-[state=open]:bg-black/[0.04] sm:w-auto sm:px-3.5",
+            count > 0 && "text-accent",
+          )}
+          aria-label="More filters"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Filters</span>
+          {count > 0 && (
+            <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
+              {count}
+            </span>
+          )}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[min(300px,calc(100vw-32px))] space-y-4 p-4">
+        <div className="space-y-1.5">
+          <label className="text-[12px] font-medium text-black/55 dark:text-white/50">Plan</label>
+          <Select value={plan} onValueChange={onPlan}>
+            <SelectTrigger className="h-9 rounded-[10px] border-none bg-black/[0.05] text-[13px] dark:bg-white/[0.08]">
+              <SelectValue placeholder="All plans" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All plans</SelectItem>
+              {plans.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {p}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1.5">
+            <label htmlFor="failed-from" className="text-[12px] font-medium text-black/55 dark:text-white/50">
+              From
+            </label>
+            <input id="failed-from" type="date" value={from} max={to || undefined} onChange={(e) => onFrom(e.target.value)} className={fieldClass} />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="failed-to" className="text-[12px] font-medium text-black/55 dark:text-white/50">
+              To
+            </label>
+            <input id="failed-to" type="date" value={to} min={from || undefined} onChange={(e) => onTo(e.target.value)} className={fieldClass} />
+          </div>
+        </div>
+        {count > 0 && (
+          <button
+            onClick={() => {
+              onPlan("all");
+              onFrom("");
+              onTo("");
+            }}
+            className="w-full rounded-[10px] py-2 text-[13px] font-medium text-accent transition-colors hover:bg-accent/[0.06]"
+          >
+            Reset
+          </button>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+interface RecoveryViewProps {
+  queue: RetryQueueItem[];
+  loading: boolean;
+  retryingId: string | null;
+  recoverable: number;
+  readyCount: number;
+  onRetry: (subscriberId: string, queueItemId: string) => void;
+  onCheck: () => void;
+}
+
+function RecoveryView({ queue, loading, retryingId, recoverable, readyCount, onRetry, onCheck }: RecoveryViewProps) {
+  if (loading && queue.length === 0) {
+    return (
+      <Panel>
+        <div className="flex flex-col items-center py-16">
+          <Loader2 className="mb-3 h-5 w-5 animate-spin text-black/30 dark:text-white/30" />
+          <p className="text-[13px] text-black/45 dark:text-white/40">Checking for recoverable payments…</p>
+        </div>
+      </Panel>
+    );
+  }
+
+  if (queue.length === 0) {
+    return (
+      <Panel>
+        <EmptyState
+          icon={CheckCircle2}
+          tone="positive"
+          title="Nothing to recover"
+          description="Every subscriber is in good standing. Failed renewals that can be retried will appear here."
+          action={
+            <button onClick={onCheck} className={headerSecondaryButton}>
+              <RefreshCw className="h-3.5 w-3.5" /> Check again
+            </button>
+          }
+        />
+      </Panel>
+    );
+  }
+
+  const needsCard = queue.filter((item) => !item.has_authorization).length;
+
+  return (
+    <div className="space-y-3">
+      <Panel>
+        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="flex items-start gap-3.5">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-accent/10 text-accent">
+              <RotateCcw className="h-[18px] w-[18px]" strokeWidth={2.2} />
+            </span>
+            <div>
+              <p className="text-[14px] font-semibold text-black dark:text-white">Recover failed renewals</p>
+              <p className="mt-0.5 max-w-md text-[12px] leading-relaxed text-black/45 dark:text-white/45">
+                Charge a subscriber's saved card again. Each renewal can be retried up to {MAX_RETRIES} times.
+              </p>
+            </div>
+          </div>
+          <div className="flex gap-6 pl-[54px] sm:pl-0 sm:text-right">
+            <div>
+              <p className="text-[20px] font-semibold leading-none tracking-[-0.02em] text-black tabular-nums dark:text-white">{naira(recoverable)}</p>
+              <p className="mt-1 text-[11px] text-black/45 dark:text-white/40">{readyCount} ready to retry</p>
+            </div>
+            {needsCard > 0 && (
+              <div>
+                <p className="text-[20px] font-semibold leading-none tracking-[-0.02em] text-black/40 tabular-nums dark:text-white/40">{needsCard}</p>
+                <p className="mt-1 text-[11px] text-black/45 dark:text-white/40">No saved card</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </Panel>
+
+      <Panel>
+        <ul className={cn("stagger-rows", listDivider)}>
+          {queue.map((item) => {
+            const subscriberId = item.subscriber_id || item.id;
+            const exhausted = item.retry_count >= MAX_RETRIES;
+            const retrying = retryingId === item.id;
+            const canRetry = item.has_authorization && !exhausted;
+            return (
+              <li key={item.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-3 px-4 py-4 sm:px-5 md:grid-cols-[auto_minmax(0,1.4fr)_minmax(0,1fr)_auto_auto] md:gap-x-5">
+                <Initials name={item.customer_name || item.email} />
+
+                <div className="min-w-0">
+                  <p className="truncate text-[14px] font-medium text-black dark:text-white">{item.customer_name || item.email.split("@")[0]}</p>
+                  <p className="truncate text-[12px] text-black/45 dark:text-white/40">
+                    {item.plan_name} · <span className="tabular-nums">{naira(item.amount)}</span>
+                  </p>
+                </div>
+
+                {/* Reason and last attempt: second line on phones */}
+                <div className="col-span-2 col-start-2 min-w-0 md:col-span-1 md:col-start-auto">
+                  <p className="truncate text-[12px] text-black/55 dark:text-white/50" title={item.failure_reason || undefined}>
+                    {item.failure_reason || "Unknown reason"}
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-1 text-[11px] text-black/35 dark:text-white/35">
+                    <History className="h-3 w-3" />
+                    {item.last_retry_at ? `Last tried ${formatDate(item.last_retry_at)}` : `Failed ${formatDate(item.payment_failed_at)}`}
+                  </p>
+                </div>
+
+                <div className="col-span-2 col-start-2 row-start-3 flex items-center gap-3 md:col-span-1 md:col-start-auto md:row-start-auto">
+                  <AttemptMeter count={item.retry_count || 0} />
+                  {!item.has_authorization ? (
+                    <StatusPill tone="neutral">No saved card</StatusPill>
+                  ) : exhausted ? (
+                    <StatusPill tone="critical">Limit reached</StatusPill>
+                  ) : (
+                    <StatusPill tone="accent">Ready</StatusPill>
+                  )}
+                </div>
+
+                <div className="col-start-3 row-start-1 md:col-start-auto md:row-start-auto">
+                  <button
+                    onClick={() => onRetry(subscriberId, item.id)}
+                    disabled={retrying || !canRetry}
+                    className={cn(rowPrimaryButton, "min-w-[76px]")}
+                  >
+                    {retrying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CreditCard className="h-3.5 w-3.5" />}
+                    {retrying ? "Retrying" : "Retry"}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </Panel>
+    </div>
+  );
+}
+
+/** Three short bars, one per allowed attempt */
+function AttemptMeter({ count }: { count: number }) {
+  return (
+    <span className="flex items-center gap-2" title={`${count} of ${MAX_RETRIES} attempts used`}>
+      <span className="flex gap-[3px]" aria-hidden="true">
+        {Array.from({ length: MAX_RETRIES }).map((_, i) => (
+          <span
+            key={i}
+            className={cn(
+              "h-1.5 w-3.5 rounded-full transition-colors duration-300",
+              i < count ? (count >= MAX_RETRIES ? "bg-red-500" : "bg-amber-500") : "bg-black/10 dark:bg-white/15",
+            )}
+          />
+        ))}
+      </span>
+      <span className="text-[11px] text-black/45 tabular-nums dark:text-white/40">
+        {count}/{MAX_RETRIES}
+      </span>
+    </span>
+  );
+}
 
 export default DashboardFailedPayments;

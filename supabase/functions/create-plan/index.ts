@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { PaymentsNotEnabledError, getOrgPaystackSecret, resolveCollectionSecret } from '../_shared/paystackKeys.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -53,7 +54,7 @@ serve(async (req) => {
 
     const { data: ownedOrg } = await supabase
       .from('organizations')
-      .select('id, paystack_secret_key, paystack_public_key, recurra_handling_request, recurra_keys_managed')
+      .select('id, paystack_public_key, recurra_handling_request, recurra_keys_managed')
       .eq('user_id', user.id)
       .maybeSingle()
 
@@ -70,7 +71,7 @@ serve(async (req) => {
       if (membership) {
         const { data: memberOrg } = await supabase
           .from('organizations')
-          .select('id, paystack_secret_key, paystack_public_key, recurra_handling_request, recurra_keys_managed')
+          .select('id, paystack_public_key, recurra_handling_request, recurra_keys_managed')
           .eq('id', membership.org_id)
           .maybeSingle()
         
@@ -86,21 +87,29 @@ serve(async (req) => {
       )
     }
 
-    // Block plan creation if Recurra handling is requested but admin hasn't configured keys yet
-    if (org.recurra_handling_request && !org.recurra_keys_managed) {
+    // No plans until the organisation has its own keys or an admin assigned the platform key
+    let paystackSecretKey: string;
+    try {
+      paystackSecretKey = await resolveCollectionSecret(org.id);
+    } catch (e) {
+      if (!(e instanceof PaymentsNotEnabledError)) throw e;
       return new Response(
-        JSON.stringify({ 
-          error: 'Plans cannot be created until the system is done assigning secure keys.',
-          recurra_pending: true
+        JSON.stringify({
+          error: org.recurra_handling_request
+            ? 'Plans can be created once Recurra assigns your payment keys. Your request is with the team.'
+            : 'Add your Paystack API keys in Settings, or request the Recurra platform key, before creating plans.',
+          code: 'payments_not_enabled',
+          recurra_pending: !!org.recurra_handling_request,
         }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
 
-    // Check if org has connected their Paystack keys
-    const hasPaystackConnected = !!(org.paystack_secret_key && org.paystack_public_key);
+    // Check if org has connected their Paystack keys (the key itself never leaves the server)
+    const orgSecretKey = await getOrgPaystackSecret(org.id);
+    const hasPaystackConnected = !!(orgSecretKey && org.paystack_public_key);
     
-    // If not connected, check plan limit
+    // Organisations on the platform key keep the plan limit
     if (!hasPaystackConnected) {
       const { count, error: countError } = await supabase
         .from('subscription_plans')
@@ -121,18 +130,7 @@ serve(async (req) => {
       }
     }
 
-    // Use org's Paystack key if available, otherwise fall back to platform default
-    const paystackSecretKey = org.paystack_secret_key || Deno.env.get('PAYSTACK_SECRET_KEY')
-    
-    if (!paystackSecretKey) {
-      console.error('No Paystack API key available')
-      return new Response(
-        JSON.stringify({ error: 'Paystack API key not configured' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
-    }
-
-    console.log('Creating plan on Paystack:', { name, price, interval, currency, usingOrgKey: !!org.paystack_secret_key })
+    console.log('Creating plan on Paystack:', { name, price, interval, currency, usingOrgKey: !!orgSecretKey })
 
     // Create plan on Paystack
     const paystackResponse = await fetch('https://api.paystack.co/plan', {
@@ -194,7 +192,7 @@ serve(async (req) => {
         success: true, 
         plan,
         paystack_data: paystackData.data,
-        using_org_keys: !!org.paystack_secret_key
+        using_org_keys: !!orgSecretKey
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )

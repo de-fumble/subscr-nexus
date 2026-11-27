@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Bell, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
-export function SendNotificationDialog() {
+export function SendNotificationDialog({ trigger }: { trigger?: ReactNode } = {}) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
@@ -75,10 +75,12 @@ export function SendNotificationDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" className="gap-2">
-          <Bell className="h-4 w-4" />
-          Send Notification
-        </Button>
+        {trigger || (
+          <Button variant="outline" className="gap-2">
+            <Bell className="h-4 w-4" />
+            Send Notification
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>

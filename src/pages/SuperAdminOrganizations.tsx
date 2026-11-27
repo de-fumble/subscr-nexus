@@ -1,24 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useSuperadmin } from "@/hooks/useSuperadmin";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Search } from "lucide-react";
 import { toast } from "sonner";
+import { Building2, ChevronRight, Mail, SearchX } from "lucide-react";
+import { useSuperadmin } from "@/hooks/useSuperadmin";
 import { PremiumLoader } from "@/components/PremiumLoader";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { cn } from "@/lib/utils";
 import { SuperAdminMessageDialog } from "@/components/SuperAdminMessageDialog";
-import { Mail } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import {
+  AdminPage,
+  EmptyState,
+  Initials,
+  Pager,
+  Panel,
+  SearchField,
+  StatusPill,
+  formatDate,
+  listDivider,
+  naira,
+  tableCell,
+  tableHeadCell,
+  tableRow,
+} from "@/components/pageKit";
 
 interface Organization {
   id: string;
@@ -28,6 +32,7 @@ interface Organization {
   is_suspended: boolean;
   paystack_connected: boolean;
   recurra_handling_request?: boolean;
+  uses_platform_key?: boolean | null;
   total_plans: number;
   active_plans: number;
   active_subscribers: number;
@@ -39,167 +44,240 @@ interface Organization {
   defaulted_subscribers: number;
 }
 
+type Filter = "all" | "active" | "suspended" | "no-gateway";
+type Sort = "newest" | "revenue" | "subscribers" | "name";
+
+const PAGE_SIZE = 25;
+
+function GatewayLine({ org }: { org: Organization }) {
+  if (org.paystack_connected) return <span>Own Paystack keys</span>;
+  if (org.uses_platform_key) return <span className="text-violet-600 dark:text-violet-400">Platform key</span>;
+  if (org.recurra_handling_request) return <span className="text-blue-600 dark:text-blue-400">Requested platform key</span>;
+  return <span className="text-red-600 dark:text-red-400">Payments locked</span>;
+}
+
 export default function SuperAdminOrganizations() {
   const navigate = useNavigate();
   const { hasPanelAccess, loading: authLoading, invokeSuperadmin } = useSuperadmin();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("newest");
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
-    if (hasPanelAccess) {
-      fetchOrganizations();
-    }
+    if (hasPanelAccess) fetchOrganizations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasPanelAccess]);
 
   const fetchOrganizations = async () => {
     try {
-      const data = await invokeSuperadmin('get_all_organizations');
+      const data = await invokeSuperadmin("get_all_organizations");
       setOrganizations(data.organizations);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-      console.error('Error fetching organizations:', error);
-      toast.error(error.message || 'Failed to fetch organizations');
+      console.error("Error fetching organizations:", error);
+      toast.error(error.message || "Failed to fetch organizations");
     } finally {
       setLoading(false);
     }
   };
 
-  const filteredOrganizations = organizations.filter(org =>
-    org.org_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    org.email.toLowerCase().includes(searchQuery.toLowerCase())
+  const counts = useMemo(
+    () => ({
+      all: organizations.length,
+      active: organizations.filter((o) => !o.is_suspended).length,
+      suspended: organizations.filter((o) => o.is_suspended).length,
+      noGateway: organizations.filter((o) => !o.paystack_connected && !o.uses_platform_key).length,
+    }),
+    [organizations],
   );
 
-  if (authLoading || loading) {
-    return <PremiumLoader fullScreen message="Loading organizations directory..." />;
-  }
+  const visible = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = organizations.filter((org) => {
+      if (filter === "active" && org.is_suspended) return false;
+      if (filter === "suspended" && !org.is_suspended) return false;
+      if (filter === "no-gateway" && (org.paystack_connected || org.uses_platform_key)) return false;
+      if (!q) return true;
+      return org.org_name.toLowerCase().includes(q) || org.email.toLowerCase().includes(q);
+    });
+    const sorted = [...list];
+    if (sort === "newest") sorted.sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
+    if (sort === "revenue") sorted.sort((a, b) => (b.total_revenue || 0) - (a.total_revenue || 0));
+    if (sort === "subscribers") sorted.sort((a, b) => (b.active_subscribers || 0) - (a.active_subscribers || 0));
+    if (sort === "name") sorted.sort((a, b) => a.org_name.localeCompare(b.org_name));
+    return sorted;
+  }, [organizations, filter, sort, searchQuery]);
 
-  if (!hasPanelAccess) {
-    return null;
+  useEffect(() => setPage(1), [filter, sort, searchQuery]);
+
+  if (authLoading || loading) {
+    return <PremiumLoader fullScreen message="Loading organizations directory..." variant="list" />;
   }
+  if (!hasPanelAccess) return null;
+
+  const pageCount = Math.ceil(visible.length / PAGE_SIZE);
+  const rows = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const open = (org: Organization) => navigate(`/superadmin/organization/${org.id}`);
+
+  // The dialog renders in a portal, but React still bubbles its clicks up to the
+  // row; the wrapper keeps typing in the email from opening the organisation.
+  const emailButton = (org: Organization) => (
+    <span onClick={(e) => e.stopPropagation()} className="contents">
+    <SuperAdminMessageDialog
+      organization={org}
+      trigger={
+        <button
+          type="button"
+          aria-label={`Email ${org.org_name}`}
+          className="flex h-8 w-8 items-center justify-center rounded-full text-black/35 transition-[background-color,color,transform] duration-150 ease-apple hover:bg-black/[0.06] hover:text-black/75 active:scale-90 dark:text-white/40 dark:hover:bg-white/10"
+        >
+          <Mail className="h-4 w-4" />
+        </button>
+      }
+    />
+    </span>
+  );
 
   return (
-    <div className="container py-8 max-w-7xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Organizations</h1>
-        <p className="text-muted-foreground mt-1 text-sm">Manage all platform tenants</p>
-      </div>
-
-      <Card className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden">
-        <CardHeader className="bg-muted/30 border-b border-border/50">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <CardTitle>Organization Directory</CardTitle>
-              <CardDescription>Comprehensive overview of all platform tenants</CardDescription>
-            </div>
-            <div className="relative w-full sm:w-72">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search by name or email..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9 bg-background/50 border-muted-foreground/20 focus-visible:ring-primary/50"
+    <AdminPage
+      title="Organizations"
+      description={`${counts.all.toLocaleString()} businesses on Recurra · ${counts.active.toLocaleString()} active`}
+    >
+      <Panel bodyClassName="min-w-0">
+        <div className="flex flex-col gap-2.5 border-b border-black/[0.05] px-4 py-3 sm:flex-row sm:items-center sm:px-5 dark:border-white/[0.06]">
+          <SearchField value={searchQuery} onChange={setSearchQuery} placeholder="Name or email" className="sm:w-64" />
+          <div className="flex items-center gap-2 sm:ml-auto">
+            <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 scrollbar-hide sm:flex-none">
+              <SegmentedControl<Filter>
+                label="Filter"
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  { value: "all", label: "All" },
+                  { value: "active", label: "Active" },
+                  { value: "suspended", label: `Suspended${counts.suspended ? ` ${counts.suspended}` : ""}` },
+                  { value: "no-gateway", label: "Locked" },
+                ]}
               />
             </div>
+            <Select value={sort} onValueChange={(v) => setSort(v as Sort)}>
+              <SelectTrigger className="h-8 w-[124px] shrink-0 rounded-full border-none bg-black/[0.05] px-3 text-[12px] font-medium dark:bg-white/[0.08]" aria-label="Sort">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="newest">Newest</SelectItem>
+                <SelectItem value="revenue">Revenue</SelectItem>
+                <SelectItem value="subscribers">Subscribers</SelectItem>
+                <SelectItem value="name">Name</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-muted/10">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[250px] pl-6">Identifier</TableHead>
-                  <TableHead>Status / Integration</TableHead>
-                  <TableHead className="text-right">Adoption</TableHead>
-                  <TableHead className="text-right">Performance</TableHead>
-                  <TableHead className="text-right">Joined</TableHead>
-                  <TableHead className="text-right pr-6">Message</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredOrganizations.map((org) => (
-                  <TableRow key={org.id} className="group hover:bg-muted/30 cursor-pointer transition-colors" onClick={() => navigate(`/superadmin/organization/${org.id}`)}>
-                    <TableCell className="pl-6">
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-foreground group-hover:text-primary transition-colors">{org.org_name}</span>
-                        <span className="text-xs text-muted-foreground truncate max-w-[200px]">{org.email}</span>
+        </div>
+
+        {rows.length === 0 ? (
+          searchQuery || filter !== "all" ? (
+            <EmptyState icon={SearchX} title="No matches" description="No organisation fits this search or filter." />
+          ) : (
+            <EmptyState icon={Building2} title="No organisations yet" description="Businesses appear here as soon as they sign up." />
+          )
+        ) : (
+          <>
+            {/* Desktop */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-black/[0.05] dark:border-white/[0.06]">
+                    <th className={tableHeadCell}>Organization</th>
+                    <th className={tableHeadCell}>Status</th>
+                    <th className={cn(tableHeadCell, "text-right")}>Subscribers</th>
+                    <th className={cn(tableHeadCell, "hidden text-right lg:table-cell")}>Plans</th>
+                    <th className={cn(tableHeadCell, "text-right")}>Revenue</th>
+                    <th className={cn(tableHeadCell, "hidden text-right xl:table-cell")}>Joined</th>
+                    <th className={cn(tableHeadCell, "w-[88px]")}>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className={listDivider}>
+                  {rows.map((org) => (
+                    <tr key={org.id} onClick={() => open(org)} className={cn(tableRow, "group cursor-pointer")}>
+                      <td className={tableCell}>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Initials name={org.org_name} />
+                          <div className="min-w-0">
+                            <p className="max-w-[240px] truncate text-[13px] font-semibold text-black dark:text-white">{org.org_name}</p>
+                            <p className="max-w-[240px] truncate text-[12px] text-black/40 dark:text-white/40">{org.email}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className={tableCell}>
+                        {org.is_suspended ? <StatusPill tone="critical">Suspended</StatusPill> : <StatusPill tone="positive">Active</StatusPill>}
+                        <p className="mt-1 text-[11px] text-black/40 dark:text-white/40">
+                          <GatewayLine org={org} />
+                        </p>
+                      </td>
+                      <td className={cn(tableCell, "text-right tabular-nums")}>
+                        <p className="text-[13px] font-medium text-black dark:text-white">{(org.active_subscribers || 0).toLocaleString()}</p>
+                        {org.defaulted_subscribers > 0 && <p className="text-[11px] text-red-500">{org.defaulted_subscribers} defaulted</p>}
+                      </td>
+                      <td className={cn(tableCell, "hidden text-right text-[13px] text-black/60 tabular-nums lg:table-cell dark:text-white/55")}>
+                        {org.active_plans}
+                        <span className="text-black/30 dark:text-white/30"> / {org.total_plans}</span>
+                      </td>
+                      <td className={cn(tableCell, "text-right tabular-nums")}>
+                        <p className="text-[13px] font-semibold text-black dark:text-white">{naira(org.total_revenue)}</p>
+                        {org.mrr > 0 && <p className="text-[11px] text-black/40 dark:text-white/40">{naira(org.mrr)} MRR</p>}
+                      </td>
+                      <td className={cn(tableCell, "hidden whitespace-nowrap text-right text-[12px] text-black/45 tabular-nums xl:table-cell dark:text-white/40")}>
+                        {formatDate(org.created_at)}
+                      </td>
+                      <td className={tableCell}>
+                        <div className="flex items-center justify-end gap-1">
+                          {emailButton(org)}
+                          <ChevronRight className="h-4 w-4 text-black/20 transition-[color,transform] duration-200 ease-apple group-hover:translate-x-0.5 group-hover:text-black/50 dark:text-white/25" />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Phones */}
+            <ul className={cn("md:hidden", listDivider)}>
+              {rows.map((org) => (
+                <li key={org.id}>
+                  <button
+                    type="button"
+                    onClick={() => open(org)}
+                    className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.03]"
+                  >
+                    <Initials name={org.org_name} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <p className="truncate text-[14px] font-semibold text-black dark:text-white">{org.org_name}</p>
+                        <p className="shrink-0 text-[13px] font-semibold text-black tabular-nums dark:text-white">{naira(org.total_revenue)}</p>
                       </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col gap-1.5 items-start">
-                        {org.is_suspended ? (
-                          <Badge variant="destructive" className="bg-rose-500/10 text-rose-600 hover:bg-rose-500/20">Suspended</Badge>
-                        ) : (
-                          <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-none hover:bg-emerald-500/20">Active Tenant</Badge>
-                        )}
-                        <span className="text-xs text-muted-foreground flex items-center">
-                           <div className={cn("w-1.5 h-1.5 rounded-full mr-1.5", org.paystack_connected ? "bg-emerald-500" : "bg-muted-foreground/50")} />
-                           {org.paystack_connected ? "Paystack Active" : "No Gateway"}
+                      <div className="mt-1 flex items-center justify-between gap-3">
+                        {org.is_suspended ? <StatusPill tone="critical">Suspended</StatusPill> : <StatusPill tone="positive">Active</StatusPill>}
+                        <span className="truncate text-[12px] text-black/45 tabular-nums dark:text-white/40">
+                          {(org.active_subscribers || 0).toLocaleString()} subscribers
                         </span>
-                        {org.recurra_handling_request && !org.paystack_connected && (
-                          <Badge variant="secondary" className="bg-blue-500/10 text-blue-600 border-none hover:bg-blue-500/20 mt-1">Requested Recurra</Badge>
-                        )}
-                        {org.recurra_handling_request && org.paystack_connected && (
-                          <Badge variant="secondary" className="bg-purple-500/10 text-purple-600 border-none hover:bg-purple-500/20 mt-1">Recurra Managed</Badge>
-                        )}
                       </div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex flex-col gap-1 items-end">
-                        <div className="flex items-baseline gap-1">
-                          <span className="font-medium">{org.active_subscribers}</span>
-                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Subs</span>
-                        </div>
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-sm font-medium">{org.active_plans}</span>
-                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Plans</span>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                       <div className="flex flex-col gap-1 items-end">
-                        <span className="font-semibold tracking-tight">₦{(org.total_revenue || 0).toLocaleString()}</span>
-                        <div className="flex items-center gap-2 text-xs">
-                          {org.mrr > 0 && <span className="text-emerald-500 font-medium">₦{(org.mrr || 0).toLocaleString()} <span className="text-emerald-500/70 text-[10px]">MRR</span></span>}
-                          {org.defaulted_subscribers > 0 && <span className="text-rose-500 font-medium">{org.defaulted_subscribers} <span className="text-rose-500/70 text-[10px]">DF</span></span>}
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right pr-6 text-muted-foreground text-sm">
-                      {new Date(org.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                    </TableCell>
-                    <TableCell className="text-right pr-6">
-                      <SuperAdminMessageDialog 
-                        organization={org}
-                        trigger={
-                          <Button 
-                            variant="ghost" 
-                            size="icon" 
-                            className="h-8 w-8 text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <Mail className="h-4 w-4" />
-                          </Button>
-                        }
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {filteredOrganizations.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={5} className="h-48 text-center">
-                      <div className="flex flex-col items-center justify-center text-muted-foreground">
-                        <Search className="h-8 w-8 mb-2 opacity-20" />
-                        <p>{searchQuery ? 'No organizations match your query.' : 'No organizations found on the platform.'}</p>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-black/20 dark:text-white/25" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            <Pager page={page} pageCount={pageCount} onPage={setPage} total={visible.length} pageSize={PAGE_SIZE} />
+          </>
+        )}
+      </Panel>
+    </AdminPage>
   );
 }

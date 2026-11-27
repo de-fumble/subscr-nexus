@@ -1,15 +1,26 @@
 import { useEffect, useState } from "react";
-import { PremiumLoader } from "@/components/PremiumLoader";
-import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import { ArrowRight, CheckCircle2, Edit3, RefreshCw, XCircle } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
 import { useSuperadmin } from "@/hooks/useSuperadmin";
-
-import { ArrowLeft, Edit3, CheckCircle2, XCircle, Clock, RefreshCw, Building } from "lucide-react";
+import { PremiumLoader } from "@/components/PremiumLoader";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { ReasonDialog } from "@/components/AdminDialogs";
+import {
+  AdminPage,
+  EmptyState,
+  Initials,
+  Panel,
+  StatusPill,
+  formatDateTime,
+  headerIconButton,
+  listDivider,
+  rowPositiveButton,
+  rowSecondaryButton,
+  titleCase,
+  toneForStatus,
+} from "@/components/pageKit";
+import { cn } from "@/lib/utils";
 
 interface NameChangeRequest {
   id: string;
@@ -26,74 +37,63 @@ interface NameChangeRequest {
   };
 }
 
+type View = "pending" | "decided";
+
 export default function SuperAdminNameChanges() {
-  const navigate = useNavigate();
   const { hasPanelAccess, loading: authLoading } = useSuperadmin();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [requests, setRequests] = useState<NameChangeRequest[]>([]);
   const [processingId, setProcessingId] = useState<string | null>(null);
-  const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
+  const [decision, setDecision] = useState<{ request: NameChangeRequest; approve: boolean } | null>(null);
+  const [view, setView] = useState<View>("pending");
 
   useEffect(() => {
-    if (hasPanelAccess) {
-      fetchRequests();
-    }
-  }, [hasPanelAccess, authLoading]);
+    if (hasPanelAccess) fetchRequests();
+  }, [hasPanelAccess]);
 
-  const fetchRequests = async () => {
-    setLoading(true);
+  const fetchRequests = async (manual = false) => {
+    if (manual) setRefreshing(true);
     try {
       const { data, error } = await supabase
         .from("name_change_requests")
-        .select(`
-          *,
-          organizations (
-            org_name,
-            email
-          )
-        `)
+        .select(`*, organizations ( org_name, email )`)
         .order("created_at", { ascending: false });
-
       if (error) throw error;
-      setRequests(data || []);
+      setRequests((data as unknown as NameChangeRequest[]) || []);
     } catch (error) {
       console.error("Error fetching name change requests:", error);
       toast.error("Failed to load requests");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
-  const handleProcess = async (request: NameChangeRequest, approve: boolean) => {
+  const handleProcess = async (request: NameChangeRequest, approve: boolean, notes: string) => {
     setProcessingId(request.id);
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Not authenticated");
 
-      // Update request status
       const { error: requestError } = await supabase
         .from("name_change_requests")
         .update({
           status: approve ? "approved" : "rejected",
           processed_at: new Date().toISOString(),
           processed_by: user.id,
-          admin_notes: adminNotes[request.id] || null,
+          admin_notes: notes || null,
         })
         .eq("id", request.id);
-
       if (requestError) throw requestError;
 
-      // If approved, update the organization name
       if (approve) {
-        const { error: orgError } = await supabase
-          .from("organizations")
-          .update({ org_name: request.requested_name })
-          .eq("id", request.org_id);
-
+        const { error: orgError } = await supabase.from("organizations").update({ org_name: request.requested_name }).eq("id", request.org_id);
         if (orgError) throw orgError;
       }
 
       toast.success(approve ? "Name change approved" : "Name change rejected");
+      setDecision(null);
       fetchRequests();
     } catch (error) {
       console.error("Error processing request:", error);
@@ -103,138 +103,114 @@ export default function SuperAdminNameChanges() {
     }
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "pending":
-        return <Badge variant="secondary"><Clock className="h-3 w-3 mr-1" />Pending</Badge>;
-      case "approved":
-        return <Badge className="bg-green-500/10 text-green-500 border-green-500/20"><CheckCircle2 className="h-3 w-3 mr-1" />Approved</Badge>;
-      case "rejected":
-        return <Badge variant="destructive"><XCircle className="h-3 w-3 mr-1" />Rejected</Badge>;
-      default:
-        return <Badge variant="outline">{status}</Badge>;
-    }
-  };
+  if (authLoading || loading) return <PremiumLoader message="Loading..." variant="list" />;
 
-  if (authLoading || loading) {
-    return <PremiumLoader message="Loading..." />;
-  }
+  const pending = requests.filter((r) => r.status === "pending");
+  const decided = requests.filter((r) => r.status !== "pending");
+  const list = view === "pending" ? pending : decided;
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="container py-8 max-w-7xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-        <div className="flex items-center gap-4 mb-8">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/superadmin")}>
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-foreground">Name Change Requests</h1>
-            <p className="text-muted-foreground mt-1">Review and approve organization name changes</p>
-          </div>
-          <div className="ml-auto">
-            <Button variant="outline" size="sm" onClick={fetchRequests} className="gap-2">
-              <RefreshCw className="h-4 w-4" />
-              Refresh
-            </Button>
-          </div>
-        </div>
+    <AdminPage
+      title="Name Changes"
+      description="Organisations asking to change the name customers see on checkout and receipts."
+      actions={
+        <button onClick={() => fetchRequests(true)} disabled={refreshing} className={headerIconButton} aria-label="Refresh" title="Refresh">
+          <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+        </button>
+      }
+    >
+      <SegmentedControl<View>
+        label="Requests"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: "pending", label: `Pending ${pending.length}` },
+          { value: "decided", label: `Decided ${decided.length}` },
+        ]}
+        className="[&_button]:px-4 [&_button]:py-1.5 [&_button]:text-[12px]"
+      />
 
-        <div className="space-y-4">
-          {requests.length === 0 ? (
-            <Card className="border-black/5 dark:border-white/5 shadow-sm">
-              <CardContent className="py-12 text-center">
-                <Edit3 className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-                <h3 className="text-lg font-semibold mb-2">No Name Change Requests</h3>
-                <p className="text-muted-foreground">There are no pending name change requests</p>
-              </CardContent>
-            </Card>
-          ) : (
-            requests.map((request) => (
-              <Card key={request.id} className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden transition-all hover:shadow-md">
-                <CardHeader className="bg-muted/30 border-b border-border/50">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="h-10 w-10 rounded-xl bg-accent/10 flex items-center justify-center">
-                        <Building className="h-5 w-5 text-accent" />
+      <Panel>
+        {list.length === 0 ? (
+          <EmptyState
+            icon={view === "pending" ? CheckCircle2 : Edit3}
+            tone={view === "pending" ? "positive" : "neutral"}
+            title={view === "pending" ? "No requests to review" : "No decisions yet"}
+            description={view === "pending" ? "Rename requests from organisations will appear here." : "Approved and rejected requests are kept here."}
+          />
+        ) : (
+          <ul key={view} className={cn("stagger-rows", listDivider)}>
+            {list.map((request) => (
+              <li key={request.id} className="px-4 py-4 sm:px-5">
+                <div className="flex items-start gap-3">
+                  <Initials name={request.organizations?.org_name} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                      <div className="min-w-0">
+                        <p className="truncate text-[12px] text-black/45 dark:text-white/40">
+                          {request.organizations?.email} · {formatDateTime(request.created_at)}
+                        </p>
                       </div>
-                      <div>
-                        <CardTitle className="text-lg">{request.organizations?.org_name}</CardTitle>
-                        <CardDescription>{request.organizations?.email}</CardDescription>
-                      </div>
+                      {request.status !== "pending" && <StatusPill tone={toneForStatus(request.status)}>{titleCase(request.status)}</StatusPill>}
                     </div>
-                    {getStatusBadge(request.status)}
+
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="text-[15px] font-medium text-black/45 line-through decoration-black/20 dark:text-white/40 dark:decoration-white/20">{request.current_name}</span>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-black/30 dark:text-white/30" />
+                      <span className="text-[15px] font-semibold text-black dark:text-white">{request.requested_name}</span>
+                    </div>
+
+                    {request.reason && <p className="mt-2 text-[13px] leading-relaxed text-black/60 dark:text-white/55">“{request.reason}”</p>}
+                    {request.admin_notes && request.status !== "pending" && (
+                      <p className="mt-2 text-[12px] text-black/50 dark:text-white/45">
+                        <span className="font-medium text-black/65 dark:text-white/60">Your note:</span> {request.admin_notes}
+                      </p>
+                    )}
+
+                    {request.status === "pending" && (
+                      <div className="mt-3 flex justify-end gap-2">
+                        <button onClick={() => setDecision({ request, approve: false })} disabled={processingId === request.id} className={rowSecondaryButton}>
+                          <XCircle className="h-3.5 w-3.5" /> Reject
+                        </button>
+                        <button onClick={() => setDecision({ request, approve: true })} disabled={processingId === request.id} className={rowPositiveButton}>
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                        </button>
+                      </div>
+                    )}
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-4 pt-6">
-                  <div className="grid md:grid-cols-2 gap-4 p-4 rounded-xl border border-border/50 bg-muted/10 shadow-sm">
-                    <div>
-                      <p className="text-sm text-muted-foreground mb-1">Current Name</p>
-                      <p className="font-medium text-foreground">{request.current_name}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-muted-foreground mb-1">Requested Name</p>
-                      <p className="font-medium text-accent">{request.requested_name}</p>
-                    </div>
-                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
 
-                  {request.reason && (
-                    <div className="p-4 rounded-xl border border-border/50 bg-muted/10 shadow-sm">
-                      <p className="text-sm text-muted-foreground mb-1">Reason for Change</p>
-                      <p className="text-sm leading-relaxed">{request.reason}</p>
-                    </div>
-                  )}
-
-                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5" />
-                    Submitted: {new Date(request.created_at).toLocaleString(undefined, {
-                      year: 'numeric', month: 'short', day: 'numeric',
-                      hour: '2-digit', minute: '2-digit'
-                    })}
-                  </p>
-
-                  {request.status === "pending" && (
-                    <div className="space-y-3 pt-6 mt-6 border-t border-border/50">
-                      <Textarea
-                        placeholder="Admin notes (optional)"
-                        value={adminNotes[request.id] || ""}
-                        onChange={(e) => setAdminNotes({ ...adminNotes, [request.id]: e.target.value })}
-                        className="bg-background border-input shadow-sm"
-                        rows={3}
-                      />
-                      <div className="flex gap-2 justify-end">
-                        <Button
-                          variant="outline"
-                          onClick={() => handleProcess(request, false)}
-                          disabled={processingId === request.id}
-                          className="border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-950/50"
-                        >
-                          <XCircle className="h-4 w-4 mr-1.5" />
-                          Reject
-                        </Button>
-                        <Button
-                          onClick={() => handleProcess(request, true)}
-                          disabled={processingId === request.id}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
-                        >
-                          <CheckCircle2 className="h-4 w-4 mr-1.5" />
-                          Approve
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  {request.admin_notes && request.status !== "pending" && (
-                    <div className="p-4 rounded-xl border border-border/50 bg-muted/10 shadow-sm mt-4">
-                      <p className="text-sm font-medium text-muted-foreground mb-1.5">Admin Notes</p>
-                      <p className="text-sm leading-relaxed">{request.admin_notes}</p>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            ))
-          )}
-        </div>
-      </div>
-    </div>
+      <ReasonDialog
+        open={!!decision}
+        onOpenChange={(open) => !open && setDecision(null)}
+        title={decision?.approve ? "Approve new name" : "Reject name change"}
+        description={
+          decision?.approve
+            ? "The organisation's name updates everywhere straight away."
+            : "The organisation keeps its current name."
+        }
+        summary={
+          decision && (
+            <p className="flex flex-wrap items-center gap-2 text-[13px]">
+              <span className="text-black/50 dark:text-white/45">{decision.request.current_name}</span>
+              <ArrowRight className="h-3.5 w-3.5 text-black/30" />
+              <span className="font-semibold text-black dark:text-white">{decision.request.requested_name}</span>
+            </p>
+          )
+        }
+        label="Note"
+        placeholder="Add a note for the organisation"
+        optional
+        confirmLabel={decision?.approve ? "Approve" : "Reject"}
+        destructive={decision ? !decision.approve : false}
+        loading={!!decision && processingId === decision.request.id}
+        onConfirm={(notes) => decision && handleProcess(decision.request, decision.approve, notes)}
+      />
+    </AdminPage>
   );
 }

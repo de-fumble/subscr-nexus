@@ -25,6 +25,7 @@ interface UnifiedTransaction {
   id: string;
   date: string;
   amount: number;            // always Naira
+  refunded: number;          // Naira refunded against this payment
   label: string;             // plan / payment name
   payer_name: string | null;
   payer_email: string;
@@ -153,6 +154,7 @@ export default function DashboardAllTransactions() {
           id: String(txn.reference || txn.id || index),
           date: txn.paid_at || txn.created_at || new Date().toISOString(),
           amount: Number(txn.amount) || 0,
+          refunded: Number(txn.refunded_amount) || 0,
           label: txn.plan_name || (type === "one_time" ? "Standard Payment" : type === "quick_checkout" ? "Quick Checkout" : "Unknown Plan"),
           payer_name: txn.customer_name || null,
           payer_email: txn.email || "Unknown",
@@ -230,21 +232,24 @@ export default function DashboardAllTransactions() {
   };
 
   // Stats
-  const { totalAmount, countByType } = useMemo(() => {
+  // Gross is what customers paid; net takes off refunds and matches the overview's revenue
+  const { totalAmount, totalRefunded, countByType } = useMemo(() => {
     let sum = 0;
+    let refunded = 0;
     const counts: Record<TxType, number> = { subscription: 0, one_time: 0, quick_checkout: 0 };
     filtered.forEach(tx => {
       sum += tx.amount;
+      refunded += tx.refunded;
       counts[tx.type] = (counts[tx.type] || 0) + 1;
     });
-    return { totalAmount: sum, countByType: counts };
+    return { totalAmount: sum, totalRefunded: refunded, countByType: counts };
   }, [filtered]);
 
   // ── CSV Export ──────────────────────────────────────────────────────────
   const handleExport = () => {
     setExporting(true);
     try {
-      let csv = "Date,Type,Label,Payer Name,Payer Email,Amount,Reference\n";
+      let csv = "Date,Type,Label,Payer Name,Payer Email,Amount,Refunded,Reference\n";
       filtered.forEach(tx => {
         const row = [
           new Date(tx.date).toLocaleDateString(),
@@ -253,6 +258,7 @@ export default function DashboardAllTransactions() {
           `"${(tx.payer_name || "").replace(/"/g, '""')}"`,
           tx.payer_email,
           tx.amount,
+          tx.refunded,
           tx.reference,
         ];
         csv += row.join(",") + "\n";
@@ -294,11 +300,13 @@ export default function DashboardAllTransactions() {
             {/* Summary cards */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className={`${card} px-5 py-4 flex flex-col justify-between`}>
-                <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] mb-1.5">Total Volume</p>
-                <p className={statValue}>₦{totalAmount.toLocaleString()}</p>
-                <p className="text-[11px] text-black/25 dark:text-white/25 mt-1 flex items-center gap-1">
+                <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] mb-1.5">{totalRefunded > 0 ? "Net Revenue" : "Total Volume"}</p>
+                <p className={statValue}>₦{(totalAmount - totalRefunded).toLocaleString()}</p>
+                <p className="text-[11px] text-black/35 dark:text-white/35 mt-1 flex items-center gap-1 tabular-nums">
                   <TrendingUp className="h-3 w-3 text-emerald-500" />
-                  {filtered.length} transactions
+                  {totalRefunded > 0
+                    ? `₦${totalAmount.toLocaleString()} paid − ₦${totalRefunded.toLocaleString()} refunded`
+                    : `${filtered.length} transactions`}
                 </p>
               </div>
               {(["subscription", "one_time", "quick_checkout"] as TxType[]).map(type => {
@@ -400,6 +408,11 @@ export default function DashboardAllTransactions() {
                                 <ArrowUpRight className="h-3 w-3 text-black/30" />
                                 ₦{tx.amount.toLocaleString()}
                               </span>
+                              {tx.refunded > 0 && (
+                                <span className="block text-[11px] font-medium text-red-600 dark:text-red-400">
+                                  −₦{tx.refunded.toLocaleString()} refunded
+                                </span>
+                              )}
                             </td>
                             <td className={`${tdCell} text-[11px] text-black/35 dark:text-white/35`}>{tx.reference}</td>
                           </tr>
@@ -418,8 +431,11 @@ export default function DashboardAllTransactions() {
                           <p className="font-medium text-[13px] text-black dark:text-white">{tx.label}</p>
                           <p className="text-[11px] text-black/35 dark:text-white/35">{tx.payer_name || tx.payer_email}</p>
                         </div>
-                        <span className="font-semibold text-black dark:text-white text-[13px] shrink-0">
+                        <span className="font-semibold text-black dark:text-white text-[13px] shrink-0 text-right">
                           ₦{tx.amount.toLocaleString()}
+                          {tx.refunded > 0 && (
+                            <span className="block text-[11px] font-medium text-red-600 dark:text-red-400">−₦{tx.refunded.toLocaleString()} refunded</span>
+                          )}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 flex-wrap">

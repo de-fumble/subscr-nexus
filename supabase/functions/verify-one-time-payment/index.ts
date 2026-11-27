@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolvePaystackSecret } from "../_shared/paystackKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -41,20 +42,17 @@ serve(async (req) => {
       );
     }
 
-    let paystackSecretKey = Deno.env.get("PAYSTACK_SECRET_KEY");
-
-    // If payment_id is provided, try to fetch the organization's secret key
+    // The organisation's own key when the payment belongs to one, else Recurra's
+    let paymentOrgId: string | null = null;
     if (payment_id) {
       const { data: payment } = await supabase
         .from("one_time_payments")
-        .select("organizations(paystack_secret_key)")
+        .select("org_id")
         .eq("id", payment_id)
         .single();
-        
-      if (payment?.organizations?.paystack_secret_key) {
-        paystackSecretKey = payment.organizations.paystack_secret_key;
-      }
+      paymentOrgId = payment?.org_id ?? null;
     }
+    const paystackSecretKey = await resolvePaystackSecret(paymentOrgId);
 
     if (!paystackSecretKey) {
       return new Response(

@@ -1,5 +1,5 @@
-import { PremiumLoaderOverlay } from "@/components/PremiumLoader";
+import { LaunchScreen } from "@/components/LaunchScreen";
 
 export function SignOutLoading() {
-  return <PremiumLoaderOverlay message="Signing out" />;
+  return <LaunchScreen caption="Signing out" intro="immediate" />;
 }

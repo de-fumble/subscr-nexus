@@ -1,20 +1,56 @@
-import { useEffect, useState } from "react";
-import { PremiumLoader } from "@/components/PremiumLoader";
-import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
-import { Button } from "@/components/ui/button";
-import { Plus, ExternalLink, RefreshCw, Loader2, CheckCircle2, DollarSign, TrendingUp, FileText, Download, Users, Ban, QrCode } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Ban, Download, Ellipsis, ExternalLink, Link2, Loader2, Plus, QrCode, RefreshCw, ScanQrCode, Search } from "lucide-react";
 import { toast } from "sonner";
-import { useOrgRole } from "@/hooks/useOrgRole";
-import { Badge } from "@/components/ui/badge";
-import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
-import { FloatingSupport } from "@/components/FloatingSupport";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { QRCodeSVG } from "qrcode.react";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts";
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts";
 import * as XLSX from "xlsx";
-import { APPLE_FONT, card, pageWrap, pageInner, sectionLabel, statValue, detailText, thCell, trRow, tdCell, tableDivider, pillBtn } from "@/lib/appleLayout";
+import { supabase } from "@/integrations/supabase/client";
+import { useOrgRole } from "@/hooks/useOrgRole";
+import { cn } from "@/lib/utils";
+import { APPLE_FONT, card, pageInner } from "@/lib/appleLayout";
+import { PremiumLoader } from "@/components/PremiumLoader";
+import { FloatingSupport } from "@/components/FloatingSupport";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  AreaGradient,
+  CHART_PRIMARY,
+  ChartTooltip,
+  chartActiveDot,
+  chartAxisProps,
+  chartCursorBar,
+  chartCursorLine,
+  chartEntryMotion,
+  chartGridProps,
+  chartTooltipMotion,
+  formatNaira,
+  formatNairaCompact,
+  nairaAxisFormatter,
+} from "@/components/charts/chartKit";
+import { CopyGlyph, paymentUrl, useCopy } from "@/components/payments/paymentKit";
+import { QuickCheckoutDialog } from "@/components/payments/QuickCheckoutDialog";
+import { CreatePaymentDialog } from "@/components/payments/CreatePaymentDialog";
+import { PaymentQrDialog } from "@/components/payments/PaymentQrDialog";
+import { PaymentsLockedDialog, PaymentsLockedNotice } from "@/components/payments/PaymentsLocked";
+import { usePaymentAccess } from "@/hooks/usePaymentAccess";
 
 interface PaymentTransaction {
   id: string;
@@ -51,15 +87,67 @@ interface MonthlyData {
   count: number;
 }
 
+type LinkFilter = "all" | "active" | "cancelled";
+
+const LINK_FILTERS = [
+  { value: "all", label: "All" },
+  { value: "active", label: "Active" },
+  { value: "cancelled", label: "Cancelled" },
+] as const;
+
+/** How long a newly created link stays outlined in the list */
+const FRESH_HIGHLIGHT_MS = 2600;
+
+const formatDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+// ── Header buttons ────────────────────────────────────────────────────────
+
+const headerButton =
+  "flex h-8 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium transition-[background-color,color,opacity,transform] duration-150 ease-apple active:scale-95 disabled:pointer-events-none disabled:opacity-40";
+const headerIconButton = cn(
+  headerButton,
+  "w-8 text-black/50 hover:bg-black/[0.06] hover:text-black/80 dark:text-white/50 dark:hover:bg-white/10 dark:hover:text-white/80",
+);
+const headerSecondaryButton = cn(
+  headerButton,
+  "w-8 bg-white text-black shadow-[0_1px_2px_rgba(0,0,0,0.05),0_0_0_0.5px_rgba(0,0,0,0.08)] hover:bg-white/70 sm:w-auto sm:px-3.5 dark:bg-white/10 dark:text-white dark:shadow-none dark:hover:bg-white/15",
+);
+const headerPrimaryButton = cn(
+  headerButton,
+  "px-3 bg-black text-white hover:bg-black/80 sm:px-3.5 dark:bg-white dark:text-black dark:hover:bg-white/85",
+);
+
+const cardIconButton =
+  "flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-black/55 transition-[background-color,color,transform] duration-150 ease-apple hover:bg-black/[0.09] hover:text-black/85 active:scale-90 data-[state=open]:bg-black/[0.09] data-[state=open]:text-black/85 dark:bg-white/[0.08] dark:text-white/60 dark:hover:bg-white/[0.12] dark:hover:text-white";
+
+const menuItemClass =
+  "cursor-pointer gap-2.5 rounded-[8px] px-2.5 py-2 text-[13px] focus:bg-black/[0.05] focus:text-black dark:focus:bg-white/10 dark:focus:text-white";
+
 const OneTimePayments = () => {
   const navigate = useNavigate();
-  const { canCreatePlans, role, canAccessSettings } = useOrgRole();
+  const { canCreatePlans, loading: roleLoading } = useOrgRole();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [userEmail, setUserEmail] = useState<string | undefined>();
   const [exporting, setExporting] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [qrPayment, setQrPayment] = useState<Payment | null>(null);
+  // The target outlives the open flag so the dialog's text holds while it animates closed
+  const [cancelTarget, setCancelTarget] = useState<Payment | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const paymentAccess = usePaymentAccess(organization?.id);
+  const [lockedOpen, setLockedOpen] = useState(false);
+  // New links and quick checkouts need payments enabled (own keys or the platform key)
+  const openIfAccepting = (open: (value: boolean) => void) => (paymentAccess.accepting ? open(true) : setLockedOpen(true));
+  const [cancelling, setCancelling] = useState(false);
+  const [filter, setFilter] = useState<LinkFilter>("all");
+  const [query, setQuery] = useState("");
+  const [freshId, setFreshId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchPayments();
@@ -119,7 +207,8 @@ const OneTimePayments = () => {
           one_time_payment_transactions(*)
         `)
         .eq("org_id", orgId)
-        .neq("is_quick_payment", true)
+        // Not a quick checkout. neq(true) alone would also hide links where the flag is empty
+        .or("is_quick_payment.is.null,is_quick_payment.eq.false")
         .order("created_at", { ascending: false });
 
       if (error) {
@@ -165,12 +254,6 @@ const OneTimePayments = () => {
       // Still try to refresh local data even if sync fails
       await fetchPayments(true);
     }
-  };
-
-  const copyPaymentLink = (paymentId: string) => {
-    const link = `${window.location.origin}/pay/${paymentId}`;
-    navigator.clipboard.writeText(link);
-    toast.success("Payment link copied!");
   };
 
   const allTransactions = payments.flatMap(p => p.one_time_payment_transactions || []);
@@ -284,517 +367,473 @@ const OneTimePayments = () => {
     }
   };
 
-  const handleCancelLink = async (paymentId: string) => {
-    if (!window.confirm("Are you sure you want to cancel this payment link? Users will no longer be able to make payments.")) {
-      return;
-    }
-
+  const confirmCancel = async () => {
+    if (!cancelTarget) return;
+    setCancelling(true);
     try {
       const { error } = await supabase
         .from("one_time_payments")
         .update({ is_active: false })
-        .eq("id", paymentId);
+        .eq("id", cancelTarget.id);
 
       if (error) throw error;
 
-      toast.success("Payment link cancelled successfully");
+      toast.success("Payment link cancelled");
+      setCancelOpen(false);
       fetchPayments(true);
     } catch (error) {
       console.error("Error cancelling link:", error);
-      toast.error("Failed to cancel payment link");
+      toast.error("Couldn't cancel the payment link");
+    } finally {
+      setCancelling(false);
     }
   };
 
-  const renderPaymentCard = (payment: Payment, index: number) => {
-    const txns = payment.one_time_payment_transactions || [];
-    const linkRevenue = txns.reduce((sum, t) => sum + t.amount, 0);
+  const requestCancel = (payment: Payment) => {
+    setCancelTarget(payment);
+    setCancelOpen(true);
+  };
 
-    return (
-      <div
-        key={payment.id}
-        className={`${card} p-5 flex flex-col h-full ${payment.is_active === false ? 'opacity-65 grayscale-[0.2]' : ''}`}
-      >
-        <div className="mb-4 flex items-start justify-between">
-          <div className="flex-1 min-w-0 pr-2">
-            <h3 className="text-[15px] font-semibold text-black dark:text-white truncate">
-              {payment.name}
-            </h3>
-            <p className="text-[10px] text-black/30 dark:text-white/30 mt-1">
-              Created {new Date(payment.created_at).toLocaleDateString()}
-            </p>
-          </div>
-          {payment.is_active !== false ? (
-            <span className="px-2 py-0.5 rounded-full border border-emerald-500/10 text-emerald-600 bg-emerald-500/5 text-[10px] font-semibold shrink-0">Active</span>
-          ) : (
-            <span className="px-2 py-0.5 rounded-full border border-black/8 dark:border-white/8 text-[10px] text-black/40 dark:text-white/40 shrink-0">Cancelled</span>
-          )}
-        </div>
+  const handleCreated = useCallback((paymentId: string) => {
+    setFilter("all");
+    setQuery("");
+    setFreshId(paymentId);
+    fetchPayments(true);
+    // fetchPayments is a plain function recreated each render; it reads nothing stale
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-        {payment.description && (
-          <p className="mb-4 text-[12px] text-black/40 dark:text-white/40 line-clamp-2 min-h-[36px] leading-relaxed">
-            {payment.description}
-          </p>
-        )}
+  // Outline a newly created link for a moment so the eye finds it
+  useEffect(() => {
+    if (!freshId) return;
+    const timer = window.setTimeout(() => setFreshId(null), FRESH_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [freshId]);
 
-        <div className="mb-4">
-          <div className="flex items-baseline gap-1">
-            <span className="text-[22px] font-semibold text-black dark:text-white">
-              ₦{payment.amount.toLocaleString()}
-            </span>
-            <span className="text-[11px] text-black/30 dark:text-white/30">
-              per transaction
-            </span>
-          </div>
-        </div>
+  // /payments/create (and ?new=1) open the create dialog on this page
+  useEffect(() => {
+    if (searchParams.get("new") !== "1" || roleLoading || loading || paymentAccess.loading) return;
+    if (canCreatePlans && organization) (paymentAccess.accepting ? setCreateOpen : setLockedOpen)(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("new");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, roleLoading, loading, canCreatePlans, organization, paymentAccess.loading, paymentAccess.accepting]);
 
-        <div className="mb-5 flex-1 rounded-xl bg-black/[0.015] dark:bg-white/[0.02] p-3 border border-black/5 dark:border-white/5 space-y-1.5">
-          <div className="flex justify-between items-center text-[12px]">
-            <span className="text-black/35 dark:text-white/35">Total Generated</span>
-            <span className="font-semibold text-black dark:text-white">₦{linkRevenue.toLocaleString()}</span>
-          </div>
-          <div className="flex justify-between items-center text-[12px]">
-            <span className="text-black/35 dark:text-white/35">Successful Payments</span>
-            <span className="font-semibold text-black dark:text-white">{txns.length}</span>
-          </div>
-        </div>
-
-        <div className="space-y-2 mt-auto">
-          {payment.is_active !== false ? (
-            <div className="flex gap-2 w-full">
-              <button
-                onClick={() => copyPaymentLink(payment.id)}
-                className="flex-1 px-3.5 py-1.5 rounded-full border border-black/8 dark:border-white/8 bg-white dark:bg-[#1c1c1e] text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/5 transition-all flex items-center justify-center gap-1"
-              >
-                <ExternalLink className="h-3 w-3" /> Copy Link
-              </button>
-
-              <Dialog>
-                <DialogTrigger asChild>
-                  <button
-                    className="p-1.5 rounded-full border border-black/8 dark:border-white/8 bg-white dark:bg-[#1c1c1e] text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/5 transition-all shrink-0 text-black/50 dark:text-white/50"
-                    title="Show QR Code"
-                  >
-                    <QrCode className="h-3.5 w-3.5" />
-                  </button>
-                </DialogTrigger>
-                <DialogContent className="sm:max-w-md bg-white dark:bg-[#1c1c1e] border-black/5 rounded-[16px]">
-                  <DialogHeader>
-                    <DialogTitle className="text-center text-[15px] font-semibold">{payment.name} QR Code</DialogTitle>
-                  </DialogHeader>
-                  <div className="flex flex-col items-center justify-center p-6 bg-white rounded-xl mt-4">
-                    <QRCodeSVG 
-                      value={`${window.location.origin}/pay/${payment.id}`}
-                      size={200}
-                      level={"M"}
-                      includeMargin={true}
-                      className="shadow-sm rounded-lg"
-                    />
-                    <p className="mt-4 text-[11px] text-black/40 font-medium text-center">
-                      Scan this code to go directly to the payment page.
-                    </p>
-                  </div>
-                </DialogContent>
-              </Dialog>
-
-              <button
-                onClick={() => handleCancelLink(payment.id)}
-                className="p-1.5 rounded-full border border-black/8 dark:border-white/8 bg-white dark:bg-[#1c1c1e] text-[11px] font-medium hover:bg-red-500/10 hover:text-red-500 transition-all shrink-0 text-black/40"
-                title="Cancel Payment Link"
-              >
-                <Ban className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              disabled
-              className="w-full px-3.5 py-1.5 rounded-full border border-black/5 dark:border-white/5 bg-black/5 dark:bg-white/5 text-[11px] font-medium opacity-50 cursor-not-allowed text-black/30 flex items-center justify-center gap-1.5"
-            >
-              <Ban className="h-3.5 w-3.5" /> Link Disabled
+  const header = (
+    <header
+      className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b border-black/5 bg-[#f5f5f7]/80 px-3 backdrop-blur-xl backdrop-saturate-150 sm:gap-3 sm:px-4 dark:border-white/5 dark:bg-black/80"
+      style={{ fontFamily: APPLE_FONT }}
+    >
+      <SidebarTrigger className="shrink-0 opacity-50 transition-opacity hover:opacity-100" />
+      <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-black dark:text-white">Standard Payments</h1>
+      {organization && (
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            onClick={syncMissingPayments}
+            disabled={refreshing}
+            className={headerIconButton}
+            aria-label="Sync with Paystack"
+            title="Sync with Paystack"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          </button>
+          <button onClick={() => openIfAccepting(setQuickOpen)} className={headerSecondaryButton} aria-label="Quick Checkout">
+            <ScanQrCode className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Quick Checkout</span>
+          </button>
+          {canCreatePlans && (
+            <button onClick={() => openIfAccepting(setCreateOpen)} className={headerPrimaryButton}>
+              <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+              <span className="sm:hidden">New</span>
+              <span className="hidden sm:inline">New link</span>
             </button>
           )}
         </div>
-      </div>
-    );
-  };
+      )}
+    </header>
+  );
 
   if (loading) {
     return (
       <SidebarInset>
-        <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-          <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-          <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Standard Payments</h1>
-        </header>
-        <PremiumLoader message="Loading payments..." />
+        {header}
+        <PremiumLoader message="Loading payments" variant="links" />
         <FloatingSupport />
       </SidebarInset>
     );
   }
 
-  const tooltipStyle = {
-    backgroundColor: "white",
-    border: "none",
-    borderRadius: 10,
-    fontSize: 12,
-    boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
-    fontFamily: APPLE_FONT,
-    padding: "6px 12px",
-  } as const;
-
-  const axisStyle = {
-    fontSize: 11,
-    fill: "rgba(0,0,0,0.28)",
-    fontFamily: APPLE_FONT,
-  } as const;
+  const cancelledCount = payments.length - activePayments.length;
+  const search = query.trim().toLowerCase();
+  const visiblePayments = payments.filter((payment) => {
+    const active = payment.is_active !== false;
+    if (filter === "active" && !active) return false;
+    if (filter === "cancelled" && active) return false;
+    if (!search) return true;
+    return payment.name.toLowerCase().includes(search) || !!payment.description?.toLowerCase().includes(search);
+  });
+  const revenueMax = monthlyData.reduce((max, month) => Math.max(max, month.revenue), 0);
 
   return (
     <SidebarInset className="flex-1 flex flex-col">
-      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-        <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-        <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Standard Payments</h1>
-        <div className="ml-auto flex items-center gap-2">
-          <button 
-            onClick={syncMissingPayments} 
-            disabled={refreshing} 
-            className={pillBtn}
-            title="Sync and Refresh"
-          >
-            {refreshing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-          </button>
-          {organization && (
-            <QuickCheckoutModal orgId={organization.id} />
-          )}
-          {canCreatePlans && (
-            <button 
-              onClick={() => navigate("/payments/create")} 
-              className={pillBtn}
-            >
-              <Plus className="w-3.5 h-3.5 mr-1" /> Create Payment
-            </button>
-          )}
-        </div>
-      </header>
+      {header}
 
-      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
-          <div>
-            <p className={sectionLabel}>Key Statistics</p>
-            <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
-              
-              <div className={`${card} px-5 py-4 flex flex-col justify-between`}>
-                <div className="flex items-center justify-between pb-2">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em]">Total Collected</p>
-                  <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="text-black/35 hover:text-black/60 transition-colors"
-                      onClick={handleExport}
-                      disabled={exporting || allTransactions.length === 0}
-                      title="Export to Excel"
-                    >
-                      {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                    </button>
-                    <DollarSign className="h-3.5 w-3.5 text-black/30" />
-                  </div>
-                </div>
-                <div>
-                  <p className={statValue}>₦{totalCollected.toLocaleString()}</p>
-                  <p className="text-[10px] text-black/30 mt-0.5">Across all links</p>
-                </div>
-              </div>
+      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-black" style={{ fontFamily: APPLE_FONT }}>
+        <div className={pageInner}>
+          {organization && <PaymentsLockedNotice access={paymentAccess} />}
 
-              <div className={`${card} px-5 py-4 flex flex-col justify-between`}>
-                <div className="flex items-center justify-between pb-2">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em]">Total Transactions</p>
-                  <Users className="h-3.5 w-3.5 text-black/30" />
-                </div>
-                <div>
-                  <p className={statValue}>{totalTransactions.toLocaleString()}</p>
-                  <p className="text-[10px] text-black/30 mt-0.5">Successful payments</p>
-                </div>
-              </div>
-
-              <div className={`${card} px-5 py-4 flex flex-col justify-between`}>
-                <div className="flex items-center justify-between pb-2">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em]">Active Links</p>
-                  <FileText className="h-3.5 w-3.5 text-black/30" />
-                </div>
-                <div>
-                  <p className={statValue}>{totalPayments}</p>
-                  <p className="text-[10px] text-black/30 mt-0.5">Ready for payments</p>
-                </div>
-              </div>
-
-              <div className={`${card} px-5 py-4 flex flex-col justify-between`}>
-                <div className="flex items-center justify-between pb-2">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em]">Avg Rev / Link</p>
-                  <TrendingUp className="h-3.5 w-3.5 text-black/30" />
-                </div>
-                <div>
-                  <p className={statValue}>₦{Math.round(avgRevenuePerLink).toLocaleString()}</p>
-                  <p className="text-[10px] text-black/30 mt-0.5">Per standard link</p>
-                </div>
-              </div>
-
+          {/* ── Overview ──────────────────────────────────────────── */}
+          <section>
+            <div className="mb-2 flex items-center justify-between px-1">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/40 dark:text-white/35">Overview</h2>
+              <button
+                onClick={handleExport}
+                disabled={exporting || allTransactions.length === 0}
+                className="-my-1 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium text-black/45 transition-[background-color,color,transform] duration-150 ease-apple hover:bg-black/5 hover:text-black/75 active:scale-95 disabled:pointer-events-none disabled:opacity-40 dark:text-white/45 dark:hover:bg-white/10 dark:hover:text-white/75"
+                title="Download this year's payments as a spreadsheet"
+              >
+                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                Export
+              </button>
             </div>
-          </div>
+            <div className="stagger-rows grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Kpi
+                label="Collected"
+                value={<AnimatedNumber value={totalCollected} format={formatNairaCompact} />}
+                detail={totalCollected >= 10_000 ? formatNaira(totalCollected) : "Across all links"}
+              />
+              <Kpi label="Payments" value={<AnimatedNumber value={totalTransactions} />} detail="Successful" />
+              <Kpi
+                label="Active links"
+                value={<AnimatedNumber value={totalPayments} />}
+                detail={cancelledCount > 0 ? `${cancelledCount} cancelled` : "Accepting payments"}
+              />
+              <Kpi label="Average per link" value={<AnimatedNumber value={avgRevenuePerLink} format={formatNairaCompact} />} detail="Per active link" />
+            </div>
+          </section>
 
-          {/* Charts Section */}
+          {/* ── Trends ────────────────────────────────────────────── */}
           {allTransactions.length > 0 && (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div className={card}>
-                <div className="py-3 px-5 border-b border-black/5 dark:border-white/5">
-                  <p className="text-[13px] font-semibold text-black dark:text-white">Revenue Trend</p>
-                </div>
-                <div className="p-4">
-                  <ResponsiveContainer width="100%" height={180}>
-                    <LineChart data={monthlyData} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.04)" />
-                      <XAxis dataKey="month" axisLine={false} tickLine={false} tick={axisStyle} dy={6} />
-                      <YAxis axisLine={false} tickLine={false} tick={axisStyle} tickFormatter={(val) => `₦${(val / 1000).toFixed(0)}k`} width={48} />
-                      <Tooltip
-                        formatter={(value: number) => [`₦${value.toLocaleString()}`, "Revenue"]}
-                        contentStyle={tooltipStyle}
-                        cursor={{ stroke: "rgba(0,0,0,0.05)", strokeWidth: 1 }}
-                      />
-                      <Line type="monotone" dataKey="revenue" stroke="rgba(0,0,0,0.4)" strokeWidth={1.5} dot={false} activeDot={{ r: 4, strokeWidth: 0, fill: "rgba(0,0,0,0.6)" }} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
+            <section className="grid gap-3 lg:grid-cols-2">
+              <ChartCard title="Revenue" subtitle="Collected each month, last 6 months">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={monthlyData} margin={{ top: 10, right: 14, left: 0, bottom: 0 }}>
+                    <defs>
+                      <AreaGradient id="otpRevenueWash" color={CHART_PRIMARY} />
+                    </defs>
+                    <CartesianGrid {...chartGridProps} />
+                    <XAxis dataKey="month" {...chartAxisProps} dy={6} minTickGap={12} />
+                    <YAxis {...chartAxisProps} width={54} allowDecimals={false} tickFormatter={nairaAxisFormatter(revenueMax)} />
+                    <Tooltip {...chartTooltipMotion} cursor={chartCursorLine} content={<ChartTooltip valueFormatter={formatNaira} />} />
+                    <Area
+                      type="monotone"
+                      dataKey="revenue"
+                      name="Revenue"
+                      stroke={CHART_PRIMARY}
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      fill="url(#otpRevenueWash)"
+                      dot={false}
+                      activeDot={chartActiveDot(CHART_PRIMARY)}
+                      {...chartEntryMotion()}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </ChartCard>
 
-              <div className={card}>
-                <div className="py-3 px-5 border-b border-black/5 dark:border-white/5">
-                  <p className="text-[13px] font-semibold text-black dark:text-white">Transaction Volume</p>
-                </div>
-                <div className="p-4">
-                  <ResponsiveContainer width="100%" height={180}>
-                    <BarChart data={monthlyData} margin={{ top: 12, right: 12, left: -20, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.04)" />
-                      <XAxis dataKey="month" axisLine={false} tickLine={false} tick={axisStyle} dy={6} />
-                      <YAxis axisLine={false} tickLine={false} tick={axisStyle} allowDecimals={false} width={30} />
-                      <Tooltip
-                        formatter={(value: number) => [value, "Transactions"]}
-                        contentStyle={tooltipStyle}
-                        cursor={{ fill: 'rgba(0,0,0,0.015)' }}
-                      />
-                      <Bar dataKey="count" fill="rgba(0,0,0,0.4)" radius={[4, 4, 0, 0]} maxBarSize={32} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            </div>
+              <ChartCard title="Payments" subtitle="Successful payments each month">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={monthlyData} margin={{ top: 10, right: 14, left: 0, bottom: 0 }}>
+                    <CartesianGrid {...chartGridProps} />
+                    <XAxis dataKey="month" {...chartAxisProps} dy={6} minTickGap={12} />
+                    <YAxis {...chartAxisProps} allowDecimals={false} width={32} />
+                    <Tooltip
+                      {...chartTooltipMotion}
+                      cursor={chartCursorBar}
+                      content={<ChartTooltip valueFormatter={(v) => `${Math.round(v).toLocaleString()} ${Math.round(v) === 1 ? "payment" : "payments"}`} />}
+                    />
+                    <Bar dataKey="count" name="Payments" fill={CHART_PRIMARY} radius={[4, 4, 0, 0]} maxBarSize={24} {...chartEntryMotion(120)} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </ChartCard>
+            </section>
           )}
 
-          {payments.length === 0 ? (
-            <div className={`${card} p-12 text-center`}>
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-black/5 dark:bg-white/8">
-                <Plus className="h-6 w-6 text-black/40" />
-              </div>
-              <h3 className="mb-1 text-[14px] font-semibold text-black dark:text-white">
-                No payment links yet
-              </h3>
-              <p className="mb-6 text-[12px] text-black/35 max-w-xs mx-auto">
-                Create your first reusable payment link to start collecting standard payments.
-              </p>
-              {canCreatePlans && (
-                <button
-                  onClick={() => navigate("/payments/create")}
-                  className={pillBtn + " mx-auto"}
-                >
-                  Create Your First Payment Link
-                </button>
+          {/* ── Links ─────────────────────────────────────────────── */}
+          <section>
+            <div className="mb-3 flex flex-col gap-2.5 px-1 sm:flex-row sm:items-center sm:justify-between">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/40 dark:text-white/35">Payment links</h2>
+              {payments.length > 0 && (
+                <div className="flex items-center gap-2">
+                  {payments.length > 3 && (
+                    <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-black/35 dark:text-white/35" />
+                      <input
+                        type="search"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="Search links"
+                        aria-label="Search payment links"
+                        className="h-9 w-full rounded-full bg-black/[0.05] pl-8 pr-3 text-base text-black outline-none transition-[background-color,box-shadow] duration-150 ease-apple placeholder:text-black/35 focus:bg-white focus:ring-2 focus:ring-accent/30 sm:h-8 sm:text-[13px] dark:bg-white/[0.08] dark:text-white dark:placeholder:text-white/35 dark:focus:bg-white/[0.12]"
+                      />
+                    </div>
+                  )}
+                  {cancelledCount > 0 && (
+                    <SegmentedControl<LinkFilter> label="Show links" value={filter} onChange={setFilter} options={LINK_FILTERS} className="shrink-0" />
+                  )}
+                </div>
               )}
             </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {payments.map((payment, index) => renderPaymentCard(payment, index))}
-            </div>
-          )}
+
+            {payments.length === 0 ? (
+              <div className={cn(card, "animate-rise-in px-6 py-14 text-center")}>
+                <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-[16px] bg-accent/10 text-accent">
+                  <Link2 className="h-6 w-6" />
+                </div>
+                <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-black dark:text-white">Create your first payment link</h3>
+                <p className="mx-auto mt-1.5 max-w-sm text-[13px] leading-relaxed text-black/45 dark:text-white/45">
+                  One link, any number of customers. Share it in a message, on your website or as a QR code.
+                </p>
+                <div className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row">
+                  {canCreatePlans && organization && (
+                    <button onClick={() => openIfAccepting(setCreateOpen)} className={cn(headerPrimaryButton, "h-10 px-5 text-[13px] sm:px-5")}>
+                      <Plus className="h-4 w-4" strokeWidth={2.5} /> New payment link
+                    </button>
+                  )}
+                  {organization && (
+                    <button onClick={() => openIfAccepting(setQuickOpen)} className={cn(headerSecondaryButton, "h-10 w-auto px-5 text-[13px] sm:px-5")}>
+                      <ScanQrCode className="h-4 w-4" /> Quick Checkout
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : visiblePayments.length === 0 ? (
+              <div className={cn(card, "animate-rise-in px-6 py-12 text-center")}>
+                <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+                  <Search className="h-[18px] w-[18px] text-black/30 dark:text-white/30" />
+                </div>
+                <p className="text-[14px] font-semibold text-black dark:text-white">
+                  {search ? `No links match “${query.trim()}”` : filter === "cancelled" ? "No cancelled links" : "No active links"}
+                </p>
+                <button
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("all");
+                  }}
+                  className="mt-2 text-[13px] font-medium text-accent hover:underline"
+                >
+                  Show all links
+                </button>
+              </div>
+            ) : (
+              <div key={filter} className="stagger-rows grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {visiblePayments.map((payment) => (
+                  <PaymentLinkCard
+                    key={payment.id}
+                    payment={payment}
+                    fresh={payment.id === freshId}
+                    onShowQr={() => setQrPayment(payment)}
+                    onCancel={() => requestCancel(payment)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       </main>
+
+      {organization && (
+        <>
+          <QuickCheckoutDialog orgId={organization.id} open={quickOpen} onOpenChange={setQuickOpen} />
+          <CreatePaymentDialog orgId={organization.id} open={createOpen} onOpenChange={setCreateOpen} onCreated={handleCreated} />
+        </>
+      )}
+      <PaymentsLockedDialog open={lockedOpen} onOpenChange={setLockedOpen} access={paymentAccess} />
+      <PaymentQrDialog payment={qrPayment} onOpenChange={(open) => !open && setQrPayment(null)} />
+
+      <AlertDialog open={cancelOpen} onOpenChange={(open) => !cancelling && setCancelOpen(open)}>
+        <AlertDialogContent className="sm:max-w-[400px]" style={{ fontFamily: APPLE_FONT }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[17px] tracking-[-0.01em]">Cancel this payment link?</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] leading-relaxed">
+              <span className="font-medium text-black/70 dark:text-white/70">{cancelTarget?.name}</span> will stop accepting payments, and anyone who
+              opens it will see that it's no longer available. Payments already received aren't affected. This can't be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-2 gap-2 sm:gap-0">
+            <AlertDialogCancel disabled={cancelling} className="h-11 rounded-[12px] sm:h-10">
+              Keep link
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                confirmCancel();
+              }}
+              disabled={cancelling}
+              className="h-11 rounded-[12px] bg-red-600 text-white hover:bg-red-600/90 sm:h-10"
+            >
+              {cancelling && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Cancel link
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <FloatingSupport />
     </SidebarInset>
   );
 };
 
-function QuickCheckoutModal({ orgId }: { orgId: string }) {
-  const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<"form" | "qr" | "success">("form");
-  const [amount, setAmount] = useState("");
-  const [description, setDescription] = useState("RECURRA CHECKOUT");
-  const [loading, setLoading] = useState(false);
-  const [paymentId, setPaymentId] = useState<string | null>(null);
+// ── Pieces ────────────────────────────────────────────────────────────────
 
-  useEffect(() => {
-    let intervalId: NodeJS.Timeout;
+function Kpi({ label, value, detail }: { label: string; value: React.ReactNode; detail: string }) {
+  return (
+    <div className={cn(card, "min-w-0 px-4 py-4 sm:px-5")}>
+      <p className="mb-2.5 truncate text-[11px] font-medium uppercase tracking-[0.05em] text-black/45 dark:text-white/40">{label}</p>
+      <p className="truncate text-[22px] font-semibold leading-none tracking-[-0.02em] text-black tabular-nums sm:text-[24px] dark:text-white">{value}</p>
+      <p className="mt-1.5 truncate text-[11px] text-black/35 tabular-nums dark:text-white/35">{detail}</p>
+    </div>
+  );
+}
 
-    if (step === "qr" && paymentId) {
-      // Setup Realtime listener as primary
-      const channel = supabase
-        .channel(`transactions-${paymentId}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "INSERT",
-            schema: "public",
-            table: "one_time_payment_transactions",
-            filter: `payment_id=eq.${paymentId}`,
-          },
-          () => {
-            handleSuccess();
-          }
-        )
-        .subscribe();
-      
-      // Setup Polling as fallback
-      const checkPayment = async () => {
-        const { data } = await supabase
-          .from("one_time_payment_transactions")
-          .select("id")
-          .eq("payment_id", paymentId)
-          .maybeSingle();
-          
-        if (data) {
-          handleSuccess();
-        }
-      };
+function ChartCard({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+  return (
+    <div className={cn(card, "min-w-0 overflow-hidden")}>
+      <div className="px-4 pb-1 pt-4 sm:px-5">
+        <p className="text-[13px] font-semibold text-black dark:text-white">{title}</p>
+        <p className="mt-0.5 text-[11px] text-black/40 dark:text-white/35">{subtitle}</p>
+      </div>
+      <div className="h-44 px-2 pb-3 sm:h-48">{children}</div>
+    </div>
+  );
+}
 
-      const handleSuccess = () => {
-        if (step !== "success") {
-          setStep("success");
-          clearInterval(intervalId);
-          supabase.removeChannel(channel);
-          setTimeout(() => {
-            setOpen(false);
-          }, 3000); // Close after 3 seconds
-        }
-      };
+function StatusPill({ active }: { active: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium",
+        active ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-black/[0.05] text-black/45 dark:bg-white/[0.08] dark:text-white/45",
+      )}
+    >
+      <span className={cn("h-1.5 w-1.5 rounded-full", active ? "bg-emerald-500" : "bg-black/25 dark:bg-white/30")} />
+      {active ? "Active" : "Cancelled"}
+    </span>
+  );
+}
 
-      intervalId = setInterval(checkPayment, 3000);
-      checkPayment(); // Initial check
-      
-      return () => {
-        clearInterval(intervalId);
-        supabase.removeChannel(channel);
-      };
-    }
-  }, [step, paymentId]);
+interface PaymentLinkCardProps {
+  payment: Payment;
+  fresh: boolean;
+  onShowQr: () => void;
+  onCancel: () => void;
+}
 
-  const handleOpenChange = (newOpen: boolean) => {
-    if (!newOpen) {
-      setTimeout(() => {
-        setStep("form");
-        setAmount("");
-        setDescription("RECURRA CHECKOUT");
-        setPaymentId(null);
-      }, 300);
-    }
-    setOpen(newOpen);
-  };
-
-  const handleGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!amount || isNaN(Number(amount))) return;
-    setLoading(true);
-    try {
-      const { data: user } = await supabase.auth.getUser();
-      if (!user.user) throw new Error("No user");
-      
-      const { data, error } = await supabase
-        .from("one_time_payments")
-        .insert({
-          org_id: orgId,
-          name: "Quick Checkout",
-          description: description,
-          amount: Number(amount),
-          currency: "NGN",
-          is_quick_payment: true,
-          created_by: user.user.id
-        })
-        .select()
-        .single();
-        
-      if (error) throw error;
-      setPaymentId(data.id);
-      setStep("qr");
-    } catch (error) {
-      console.error(error);
-      toast.error("Failed to generate checkout");
-    } finally {
-      setLoading(false);
-    }
-  };
+function PaymentLinkCard({ payment, fresh, onShowQr, onCancel }: PaymentLinkCardProps) {
+  const { copied, copy } = useCopy();
+  const transactions = payment.one_time_payment_transactions || [];
+  const collected = transactions.reduce((sum, t) => sum + t.amount, 0);
+  const active = payment.is_active !== false;
+  const url = paymentUrl(payment.id);
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        <button
-          className={pillBtn}
-        >
-          <Plus className="h-3.5 w-3.5 mr-1" /> Quick Checkout
-        </button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md bg-white dark:bg-[#1c1c1e] border-black/5 rounded-[16px]" style={{ fontFamily: APPLE_FONT }}>
-        <DialogHeader>
-          <DialogTitle className="text-center text-[15px] font-semibold text-black dark:text-white">
-            {step === "form" ? "Quick Checkout" : step === "qr" ? "Scan to Pay" : "Payment Successful"}
-          </DialogTitle>
-        </DialogHeader>
-        
-        {step === "form" && (
-          <form onSubmit={handleGenerate} className="space-y-4 pt-2">
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-black/35 uppercase tracking-wider">Amount (₦)</label>
-              <input 
-                type="number"
-                min="100"
-                required
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="Enter amount"
-                className="h-9 w-full px-3 text-[13px] bg-[#f5f5f7] dark:bg-[#000] border-none rounded-[8px] focus:outline-none focus:ring-1 focus:ring-black/10"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-black/35 uppercase tracking-wider">Description (Optional)</label>
-              <input 
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="RECURRA CHECKOUT"
-                className="h-9 w-full px-3 text-[13px] bg-[#f5f5f7] dark:bg-[#000] border-none rounded-[8px] focus:outline-none focus:ring-1 focus:ring-black/10"
-              />
-            </div>
-            <button type="submit" className={pillBtn + " w-full h-9 justify-center mt-2"} disabled={loading}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Generate Checkout"}
+    <article
+      className={cn(
+        card,
+        "flex min-w-0 flex-col p-5 transition-shadow duration-700 ease-apple",
+        fresh && "shadow-[0_0_0_2px_hsl(var(--accent)/0.5),0_10px_28px_-10px_hsl(var(--accent)/0.45)]",
+      )}
+    >
+      <div className={cn("flex flex-1 flex-col", !active && "opacity-60")}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-black dark:text-white" title={payment.name}>
+              {payment.name}
+            </h3>
+            <p className="mt-0.5 text-[11px] text-black/35 dark:text-white/35">Created {formatDate(payment.created_at)}</p>
+          </div>
+          <StatusPill active={active} />
+        </div>
+
+        {payment.description && (
+          <p className="mt-3 line-clamp-2 text-[12px] leading-relaxed text-black/45 dark:text-white/45">{payment.description}</p>
+        )}
+
+        <p className="mt-4 flex items-baseline gap-1.5">
+          <span className="text-[26px] font-semibold leading-none tracking-[-0.025em] text-black tabular-nums dark:text-white">
+            {formatNaira(payment.amount)}
+          </span>
+          <span className="text-[11px] text-black/35 dark:text-white/35">per payment</span>
+        </p>
+
+        {/* Pushes the figures to the bottom so cards in a row line up */}
+        <div className="min-h-4 flex-1" />
+
+        <dl className="grid grid-cols-2 divide-x divide-black/[0.06] rounded-[12px] bg-black/[0.025] py-2.5 dark:divide-white/10 dark:bg-white/[0.04]">
+          <div className="min-w-0 px-3">
+            <dt className="text-[10px] font-medium uppercase tracking-[0.06em] text-black/40 dark:text-white/40">Collected</dt>
+            <dd className="mt-0.5 truncate text-[14px] font-semibold text-black tabular-nums dark:text-white" title={formatNaira(collected)}>
+              {formatNairaCompact(collected)}
+            </dd>
+          </div>
+          <div className="min-w-0 px-3">
+            <dt className="text-[10px] font-medium uppercase tracking-[0.06em] text-black/40 dark:text-white/40">Payments</dt>
+            <dd className="mt-0.5 text-[14px] font-semibold text-black tabular-nums dark:text-white">{transactions.length.toLocaleString()}</dd>
+          </div>
+        </dl>
+      </div>
+
+      <div className="mt-4 flex items-center gap-2">
+        {active ? (
+          <>
+            <button
+              onClick={() => copy(url)}
+              className={cn(
+                "flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium transition-[background-color,color,transform] duration-200 ease-apple active:scale-[0.97]",
+                copied
+                  ? "bg-accent/10 text-accent"
+                  : "bg-black text-white hover:bg-black/80 dark:bg-white dark:text-black dark:hover:bg-white/85",
+              )}
+            >
+              <CopyGlyph copied={copied} />
+              <span aria-live="polite">{copied ? "Copied" : "Copy link"}</span>
             </button>
-          </form>
+            <button onClick={onShowQr} className={cardIconButton} aria-label={`Show QR code for ${payment.name}`} title="QR code">
+              <QrCode className="h-4 w-4" />
+            </button>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger className={cardIconButton} aria-label={`More actions for ${payment.name}`}>
+                <Ellipsis className="h-4 w-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className="w-52 rounded-[12px] border-black/[0.06] p-1.5 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:border-white/10"
+                style={{ fontFamily: APPLE_FONT }}
+              >
+                <DropdownMenuItem asChild className={menuItemClass}>
+                  <a href={url} target="_blank" rel="noreferrer">
+                    <ExternalLink className="h-4 w-4 text-black/45 dark:text-white/45" /> Open payment page
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="mx-1 my-1 bg-black/[0.06] dark:bg-white/10" />
+                <DropdownMenuItem
+                  onSelect={onCancel}
+                  className={cn(menuItemClass, "text-red-600 focus:bg-red-500/10 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400")}
+                >
+                  <Ban className="h-4 w-4" /> Cancel link
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        ) : (
+          <p className="flex h-9 items-center gap-1.5 text-[12px] text-black/40 dark:text-white/40">
+            <Ban className="h-3.5 w-3.5" /> No longer accepting payments
+          </p>
         )}
-        
-        {step === "qr" && paymentId && (
-          <div className="flex flex-col items-center justify-center p-6 bg-white dark:bg-[#1c1c1e] rounded-xl mt-4">
-            <QRCodeSVG 
-              value={`${window.location.origin}/pay/${paymentId}`}
-              size={200}
-              level={"M"}
-              includeMargin={true}
-              className="shadow-sm rounded-lg"
-            />
-            <p className="mt-4 text-[12px] text-black/50 dark:text-white/50 font-semibold animate-pulse flex items-center justify-center gap-1.5">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Waiting for payment...
-            </p>
-          </div>
-        )}
-        
-        {step === "success" && (
-          <div className="flex flex-col items-center justify-center p-6 bg-emerald-500/5 rounded-xl mt-4 border border-emerald-500/10">
-            <div className="h-14 w-14 bg-emerald-500/10 rounded-full flex items-center justify-center mb-4">
-              <CheckCircle2 className="h-7 w-7 text-emerald-500" />
-            </div>
-            <h3 className="text-[15px] font-semibold text-emerald-600 mb-1">Payment Received!</h3>
-            <p className="text-[11px] text-emerald-600/60 font-medium">Closing automatically...</p>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+      </div>
+    </article>
   );
 }
 

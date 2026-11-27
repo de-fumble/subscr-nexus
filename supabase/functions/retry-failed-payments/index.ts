@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { PaymentsNotEnabledError, resolveCollectionSecret, resolvePaystackSecret } from "../_shared/paystackKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -46,10 +47,10 @@ serve(async (req) => {
 
       const { data: org } = await supabase
         .from("organizations")
-        .select("paystack_secret_key")
+        .select("id")
         .eq("id", orgId)
         .single();
-      const paystackSecretKey = org?.paystack_secret_key || Deno.env.get("PAYSTACK_SECRET_KEY");
+      const paystackSecretKey = await resolvePaystackSecret(org?.id);
 
       if (!paystackSecretKey) throw new Error("Paystack secret key not found");
 
@@ -162,7 +163,7 @@ serve(async (req) => {
 
       const { data: subscriber } = await supabase
         .from("subscribers")
-        .select(`*, subscription_plans(org_id), organizations(paystack_secret_key)`)
+        .select(`*, subscription_plans(org_id), organizations(id)`)
         .eq("id", subscriberId)
         .single();
         
@@ -173,7 +174,18 @@ serve(async (req) => {
         );
       }
 
-      const paystackSecretKey = subscriber.organizations?.paystack_secret_key || Deno.env.get("PAYSTACK_SECRET_KEY");
+      let paystackSecretKey: string;
+      try {
+        paystackSecretKey = await resolveCollectionSecret(subscriber.organizations?.id ?? subscriber.subscription_plans?.org_id);
+      } catch (e) {
+        if (e instanceof PaymentsNotEnabledError) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Payments aren't enabled. Add your Paystack keys in Settings or request the Recurra platform key.", code: "payments_not_enabled" }),
+            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+        throw e;
+      }
       
       const chargeReq = await fetch("https://api.paystack.co/transaction/charge_authorization", {
         method: "POST",

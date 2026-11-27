@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Loader2, ArrowLeft, Shield, Zap, BarChart3, Building2, User, Mail } from "lucide-react";
 import logoImage from "@/assets/logo.svg";
 import { logAuditEvent } from "@/utils/auditLogger";
+import { LAUNCH_ENTER_MS, LaunchScreen, markSignedIn } from "@/components/LaunchScreen";
 
 const REFERRAL_OPTIONS = [
   { value: "instagram", label: "Instagram" },
@@ -20,6 +21,22 @@ const REFERRAL_OPTIONS = [
   { value: "at_an_event", label: "At an event" },
 ];
 type AccountType = "institution" | "user";
+
+/**
+ * Whether this browser holds a saved sign-in. Read synchronously, so a returning
+ * user sees the launch screen straight away instead of the form flashing first.
+ */
+const hasStoredSession = () => {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith("sb-") && key.endsWith("-auth-token")) return true;
+    }
+  } catch {
+    // Storage blocked: fall through to the normal check
+  }
+  return false;
+};
 type AuthMode = "login" | "signup" | "forgot-password";
 const Auth = () => {
   const [authMode, setAuthMode] = useState<AuthMode>("login");
@@ -32,8 +49,30 @@ const Auth = () => {
   const [referralSource, setReferralSource] = useState("");
   const [resetEmailSent, setResetEmailSent] = useState(false);
   const [isSigningUp, setIsSigningUp] = useState(false);
+  // A saved session is being checked: show the launch screen, not the form
+  const [checkingSession, setCheckingSession] = useState(hasStoredSession);
+  // Signed in: the launch screen fades in over the form, then the app opens
+  const [entering, setEntering] = useState(false);
+  const enterTimer = useRef<number | null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+
+  /** Opens the app once, after the launch screen has faded in (or at once if it is already up) */
+  const enterApp = useCallback((dest: string, immediate = false) => {
+    if (enterTimer.current !== null) return;
+    setEntering(true);
+    enterTimer.current = window.setTimeout(() => navigate(dest), immediate ? 0 : LAUNCH_ENTER_MS);
+  }, [navigate]);
+
+  const cancelEnter = () => {
+    if (enterTimer.current !== null) window.clearTimeout(enterTimer.current);
+    enterTimer.current = null;
+    setEntering(false);
+  };
+
+  useEffect(() => () => {
+    if (enterTimer.current !== null) window.clearTimeout(enterTimer.current);
+  }, []);
 
   const getDestination = () => {
     const paramRedirect = searchParams.get("redirect") || searchParams.get("redirectTo");
@@ -59,22 +98,28 @@ const Auth = () => {
     }
 
     const checkUser = async () => {
-      const {
-        data: {
-          session
+      try {
+        const {
+          data: {
+            session
+          }
+        } = await supabase.auth.getSession();
+        if (session) {
+          // Check user type and redirect accordingly
+          const userType = session.user.user_metadata?.user_type;
+          if (userType === "user") {
+            enterApp("/user-dashboard", true);
+          } else {
+            const dest = getDestination();
+            clearRedirect();
+            enterApp(dest, true);
+          }
+          return;
         }
-      } = await supabase.auth.getSession();
-      if (session) {
-        // Check user type and redirect accordingly
-        const userType = session.user.user_metadata?.user_type;
-        if (userType === "user") {
-          navigate("/user-dashboard");
-        } else {
-          const dest = getDestination();
-          clearRedirect();
-          navigate(dest);
-        }
+      } catch (error) {
+        console.error("Error checking session:", error);
       }
+      setCheckingSession(false);
     };
     checkUser();
     const {
@@ -83,18 +128,19 @@ const Auth = () => {
       }
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_IN" && session && !isSigningUp) {
+        markSignedIn();
         const userType = session.user.user_metadata?.user_type;
         if (userType === "user") {
-          navigate("/user-dashboard");
+          enterApp("/user-dashboard");
         } else {
           const dest = getDestination();
           clearRedirect();
-          navigate(dest);
+          enterApp(dest);
         }
       }
     });
     return () => subscription.unsubscribe();
-  }, [navigate, isSigningUp, searchParams]);
+  }, [navigate, enterApp, isSigningUp, searchParams]);
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
@@ -135,6 +181,7 @@ const Auth = () => {
           return;
         }
 
+        markSignedIn();
         // Check user type for proper routing
         const userType = authData.user?.user_metadata?.user_type;
         // Reset theme to light mode on login so it always starts fresh
@@ -142,13 +189,14 @@ const Auth = () => {
 
         if (userType === "user") {
           toast.success("Welcome back!");
-          navigate("/user-dashboard");
+          enterApp("/user-dashboard");
         } else {
           // Check if organization is suspended and get ID for audit log
           const {
             data: org
           } = await supabase.from("organizations").select("id, is_suspended").eq("user_id", authData.user.id).maybeSingle();
           if (org?.is_suspended) {
+            cancelEnter();
             navigate("/suspended");
             return;
           }
@@ -164,7 +212,7 @@ const Auth = () => {
           const dest = getDestination();
           clearRedirect();
           toast.success("Welcome back!");
-          navigate(dest);
+          enterApp(dest);
         }
 
       } else {
@@ -346,6 +394,9 @@ const Auth = () => {
     title: "Secure Payments",
     description: "Powered by Paystack's infrastructure"
   }];
+  if (checkingSession) {
+    return <LaunchScreen />;
+  }
   if (authMode === "forgot-password" && resetEmailSent) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-background">
@@ -369,6 +420,7 @@ const Auth = () => {
     );
   }
   return <div className="min-h-screen flex">
+    {entering && <LaunchScreen caption="Signing you in" intro="immediate" />}
     {/* Left Panel - Branding */}
     <div className="hidden lg:flex lg:w-1/2 relative bg-gradient-to-br from-primary via-primary/90 to-accent/80 p-12 flex-col justify-between overflow-hidden">
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-accent/20 via-transparent to-transparent" />

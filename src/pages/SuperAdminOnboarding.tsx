@@ -1,34 +1,24 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useSuperadmin } from "@/hooks/useSuperadmin";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { CalendarDays, Megaphone, RefreshCw, SearchX, TrendingUp, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import {
-  Megaphone,
-  Search,
-  RefreshCw,
-  Users,
-  TrendingUp,
-  CalendarDays,
-  X,
-  Instagram,
-  Globe,
-} from "lucide-react";
+import { useSuperadmin } from "@/hooks/useSuperadmin";
 import { PremiumLoader } from "@/components/PremiumLoader";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { format } from "date-fns";
+  AdminPage,
+  EmptyState,
+  Initials,
+  Pager,
+  Panel,
+  SearchField,
+  StatTile,
+  StatusPill,
+  formatDateTime,
+  headerIconButton,
+  listDivider,
+} from "@/components/pageKit";
+import { cn } from "@/lib/utils";
 
 interface ReferralSource {
   id: string;
@@ -47,355 +37,208 @@ const SOURCE_LABELS: Record<string, string> = {
   from_a_friend: "From a friend",
   at_an_event: "At an event",
 };
-
-const SOURCE_COLORS: Record<string, string> = {
-  instagram: "bg-pink-500/10 text-pink-600 border-pink-500/30",
-  tiktok: "bg-slate-500/10 text-slate-700 border-slate-400/30 dark:text-slate-300",
-  snapchat: "bg-yellow-500/10 text-yellow-700 border-yellow-500/30 dark:text-yellow-400",
-  google: "bg-blue-500/10 text-blue-600 border-blue-500/30",
-  from_a_friend: "bg-emerald-500/10 text-emerald-600 border-emerald-500/30",
-  at_an_event: "bg-violet-500/10 text-violet-600 border-violet-500/30",
-};
-
 const ALL_SOURCES = Object.keys(SOURCE_LABELS);
 
+type Range = "all" | "today" | "7days" | "30days";
+const RANGE_LABEL: Record<Range, string> = { all: "all time", today: "today", "7days": "the last 7 days", "30days": "the last 30 days" };
+const PAGE_SIZE = 25;
+const DAY = 24 * 60 * 60 * 1000;
+
+function rangeStart(range: Range) {
+  const now = new Date();
+  if (range === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (range === "7days") return new Date(Date.now() - 7 * DAY);
+  if (range === "30days") return new Date(Date.now() - 30 * DAY);
+  return null;
+}
+
 export default function SuperAdminOnboarding() {
-  const navigate = useNavigate();
   const { hasPanelAccess, loading: authLoading } = useSuperadmin();
 
   const [rows, setRows] = useState<ReferralSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
   const [searchQuery, setSearchQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState("all");
-  const [dateFilter, setDateFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
+  const [range, setRange] = useState<Range>("all");
+  const [page, setPage] = useState(1);
 
-  const fetchData = async (showRefresh = false) => {
-    if (showRefresh) setRefreshing(true);
-    try {
-      let query = supabase
-        .from("referral_sources")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(1000);
+  const fetchData = useCallback(
+    async (showRefresh = false) => {
+      if (showRefresh) setRefreshing(true);
+      try {
+        // referral_sources isn't in the generated Supabase types yet
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let query = (supabase as any).from("referral_sources").select("*").order("created_at", { ascending: false }).limit(1000);
+        const from = rangeStart(range);
+        if (from) query = query.gte("created_at", from.toISOString());
 
-      if (dateFilter !== "all") {
-        const now = new Date();
-        let from: Date;
-        switch (dateFilter) {
-          case "today":
-            from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            break;
-          case "7days":
-            from = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-            break;
-          case "30days":
-            from = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-            break;
-          default:
-            from = new Date(0);
-        }
-        query = query.gte("created_at", from.toISOString());
+        const { data, error } = await query;
+        if (error) throw error;
+        setRows((data as unknown as ReferralSource[]) || []);
+      } catch (error: unknown) {
+        toast.error(error instanceof Error ? error.message : "Failed to fetch onboarding data");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      setRows((data as ReferralSource[]) || []);
-      if (showRefresh) toast.success("Onboarding data refreshed");
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Failed to fetch onboarding data";
-      toast.error(message);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+    },
+    [range],
+  );
 
   useEffect(() => {
     if (hasPanelAccess) fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasPanelAccess, dateFilter]);
+  }, [hasPanelAccess, fetchData]);
 
-  // Client-side filters
-  const filtered = rows.filter((r) => {
-    const matchSearch =
-      !searchQuery ||
-      r.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (r.org_name || "").toLowerCase().includes(searchQuery.toLowerCase());
-    const matchSource = sourceFilter === "all" || r.source === sourceFilter;
-    return matchSearch && matchSource;
-  });
+  const breakdown = useMemo(
+    () =>
+      ALL_SOURCES.map((source) => ({ source, label: SOURCE_LABELS[source], count: rows.filter((r) => r.source === source).length })).sort(
+        (a, b) => b.count - a.count,
+      ),
+    [rows],
+  );
 
-  // Breakdown per source
-  const breakdown = ALL_SOURCES.map((src) => ({
-    source: src,
-    label: SOURCE_LABELS[src],
-    count: rows.filter((r) => r.source === src).length,
-  })).sort((a, b) => b.count - a.count);
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return rows.filter(
+      (r) => (!sourceFilter || r.source === sourceFilter) && (!q || r.email.toLowerCase().includes(q) || (r.org_name || "").toLowerCase().includes(q)),
+    );
+  }, [rows, searchQuery, sourceFilter]);
 
-  const topSource = breakdown[0];
+  useEffect(() => setPage(1), [searchQuery, sourceFilter, range]);
 
-  const thisWeekCount = rows.filter(
-    (r) => new Date(r.created_at) >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-  ).length;
-
-  const hasFilters = searchQuery || sourceFilter !== "all" || dateFilter !== "all";
-
-  const clearFilters = () => {
-    setSearchQuery("");
-    setSourceFilter("all");
-    setDateFilter("all");
-  };
-
-  if (authLoading || loading) {
-    return <PremiumLoader fullScreen message="Loading onboarding data..." />;
-  }
-
+  if (authLoading || loading) return <PremiumLoader fullScreen message="Loading onboarding data..." variant="list" />;
   if (!hasPanelAccess) return null;
 
+  const top = breakdown[0];
+  const thisWeek = rows.filter((r) => new Date(r.created_at).getTime() >= Date.now() - 7 * DAY).length;
   const maxCount = Math.max(...breakdown.map((b) => b.count), 1);
+  const filtering = !!(searchQuery || sourceFilter);
+  const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
-    <div className="container py-6 max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
-            <Megaphone className="h-7 w-7 text-primary" />
-            Onboarding
-          </h1>
-          <p className="text-muted-foreground mt-1 text-sm">
-            How new organizations discovered Recurra
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => fetchData(true)}
-          disabled={refreshing}
-          className="shrink-0"
-        >
-          <RefreshCw className={`h-4 w-4 mr-2 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
-      </div>
+    <AdminPage
+      title="Onboarding"
+      description="Where new organisations heard about Recurra, from the question asked at sign-up."
+      actions={
+        <>
+          <SegmentedControl<Range>
+            label="Date range"
+            value={range}
+            onChange={setRange}
+            options={[
+              { value: "all", label: "All" },
+              { value: "today", label: "Today" },
+              { value: "7days", label: "7D" },
+              { value: "30days", label: "30D" },
+            ]}
+          />
+          <button onClick={() => fetchData(true)} disabled={refreshing} className={headerIconButton} aria-label="Refresh" title="Refresh">
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          </button>
+        </>
+      }
+    >
+      <section className="stagger-rows grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <StatTile icon={Users} tone="accent" label="Responses" value={rows.length} detail={`Sign-ups in ${RANGE_LABEL[range]}`} />
+        <StatTile
+          icon={TrendingUp}
+          tone="positive"
+          label="Top source"
+          value={top && top.count > 0 ? top.label : "—"}
+          detail={top && top.count > 0 ? `${top.count} of ${rows.length} (${Math.round((top.count / rows.length) * 100)}%)` : "No responses yet"}
+          onClick={top && top.count > 0 ? () => setSourceFilter(top.source) : undefined}
+        />
+        <StatTile icon={CalendarDays} label="Last 7 days" value={thisWeek} detail="New responses" className="col-span-2 lg:col-span-1" />
+      </section>
 
-      {/* Stats Cards */}
-      <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
-        <Card className="border-black/5 dark:border-white/5 shadow-sm relative overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-br from-violet-500/10 via-transparent to-transparent" />
-          <CardHeader className="flex flex-row items-center justify-between pb-2 relative z-10">
-            <CardTitle className="text-sm font-medium">Total Responses</CardTitle>
-            <div className="h-8 w-8 rounded-full bg-violet-500/10 flex items-center justify-center">
-              <Users className="h-4 w-4 text-violet-500" />
-            </div>
-          </CardHeader>
-          <CardContent className="relative z-10">
-            <div className="text-3xl font-bold tracking-tight">{rows.length}</div>
-            <p className="text-xs text-muted-foreground mt-1">signups answered</p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-black/5 dark:border-white/5 shadow-sm relative overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/10 via-transparent to-transparent" />
-          <CardHeader className="flex flex-row items-center justify-between pb-2 relative z-10">
-            <CardTitle className="text-sm font-medium">Top Source</CardTitle>
-            <div className="h-8 w-8 rounded-full bg-emerald-500/10 flex items-center justify-center">
-              <TrendingUp className="h-4 w-4 text-emerald-500" />
-            </div>
-          </CardHeader>
-          <CardContent className="relative z-10">
-            <div className="text-2xl font-bold tracking-tight">
-              {rows.length > 0 && topSource?.count > 0
-                ? SOURCE_LABELS[topSource.source]
-                : "—"}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {rows.length > 0 && topSource?.count > 0
-                ? `${topSource.count} response${topSource.count !== 1 ? "s" : ""}`
-                : "No data yet"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-black/5 dark:border-white/5 shadow-sm relative overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-br from-blue-500/10 via-transparent to-transparent" />
-          <CardHeader className="flex flex-row items-center justify-between pb-2 relative z-10">
-            <CardTitle className="text-sm font-medium">This Week</CardTitle>
-            <div className="h-8 w-8 rounded-full bg-blue-500/10 flex items-center justify-center">
-              <CalendarDays className="h-4 w-4 text-blue-500" />
-            </div>
-          </CardHeader>
-          <CardContent className="relative z-10">
-            <div className="text-3xl font-bold tracking-tight">{thisWeekCount}</div>
-            <p className="text-xs text-muted-foreground mt-1">in the last 7 days</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Source Breakdown */}
-      <Card className="border-black/5 dark:border-white/5 shadow-sm">
-        <CardHeader className="pb-4">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Globe className="h-4 w-4 text-muted-foreground" />
-            Source Breakdown
-          </CardTitle>
-          <CardDescription>Distribution across all referral channels</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-3">
+      <Panel title="Where they came from" subtitle="Tap a source to see who chose it">
+        {rows.length === 0 ? (
+          <EmptyState icon={Megaphone} title="No responses yet" description="Answers appear here as new organisations sign up." />
+        ) : (
+          <ul className="space-y-1 px-2 pb-3 pt-2 sm:px-3">
             {breakdown.map(({ source, label, count }) => {
-              const pct = rows.length > 0 ? Math.round((count / rows.length) * 100) : 0;
-              const barWidth = maxCount > 0 ? (count / maxCount) * 100 : 0;
+              const pct = rows.length ? Math.round((count / rows.length) * 100) : 0;
+              const active = sourceFilter === source;
               return (
-                <div key={source} className="flex items-center gap-3">
-                  <div className="w-28 shrink-0">
-                    <Badge
-                      className={`text-[11px] font-medium border ${SOURCE_COLORS[source] ?? "bg-muted text-muted-foreground border-border"}`}
-                    >
+                <li key={source}>
+                  <button
+                    type="button"
+                    onClick={() => setSourceFilter(active ? null : source)}
+                    aria-pressed={active}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors sm:px-3",
+                      active ? "bg-accent/[0.08]" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.04]",
+                    )}
+                  >
+                    <span className={cn("w-24 shrink-0 truncate text-[13px] sm:w-28", active ? "font-semibold text-black dark:text-white" : "text-black/70 dark:text-white/65")}>
                       {label}
-                    </Badge>
-                  </div>
-                  <div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-primary/70 transition-all duration-700"
-                      style={{ width: `${barWidth}%` }}
-                    />
-                  </div>
-                  <div className="w-16 text-right text-sm tabular-nums text-muted-foreground">
-                    <span className="font-semibold text-foreground">{count}</span>
-                    <span className="text-xs ml-1">({pct}%)</span>
-                  </div>
-                </div>
+                    </span>
+                    <span className="h-2 flex-1 overflow-hidden rounded-full bg-black/[0.05] dark:bg-white/[0.07]">
+                      <span
+                        className={cn("block h-full rounded-full transition-[width] duration-700 ease-apple", active || !sourceFilter ? "bg-accent" : "bg-accent/35")}
+                        style={{ width: `${(count / maxCount) * 100}%` }}
+                      />
+                    </span>
+                    <span className="w-16 shrink-0 text-right text-[13px] tabular-nums">
+                      <span className="font-semibold text-black dark:text-white">{count}</span>
+                      <span className="ml-1 text-[11px] text-black/40 dark:text-white/40">{pct}%</span>
+                    </span>
+                  </button>
+                </li>
               );
             })}
-            {rows.length === 0 && (
-              <p className="text-sm text-muted-foreground text-center py-4">No data yet</p>
+          </ul>
+        )}
+      </Panel>
+
+      <Panel>
+        <div className="flex flex-col gap-2.5 border-b border-black/[0.05] px-4 py-3 sm:flex-row sm:items-center sm:px-5 dark:border-white/[0.06]">
+          <SearchField value={searchQuery} onChange={setSearchQuery} placeholder="Email or organisation" className="sm:w-64" />
+          <p className="text-[12px] text-black/45 tabular-nums sm:ml-auto dark:text-white/40">
+            {filtered.length} of {rows.length}
+            {sourceFilter && ` · ${SOURCE_LABELS[sourceFilter]}`}
+            {filtering && (
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  setSourceFilter(null);
+                }}
+                className="ml-2 font-medium text-accent hover:underline"
+              >
+                Clear
+              </button>
             )}
-          </div>
-        </CardContent>
-      </Card>
+          </p>
+        </div>
 
-      {/* Table */}
-      <Card className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden">
-        <CardHeader className="bg-muted/30 border-b border-border/50">
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <CardTitle>All Responses</CardTitle>
-                <CardDescription>
-                  {filtered.length} of {rows.length} responses
-                  {hasFilters && " (filtered)"}
-                </CardDescription>
-              </div>
-              {hasFilters && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={clearFilters}
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-4 w-4 mr-1" />
-                  Clear filters
-                </Button>
-              )}
-            </div>
-
-            {/* Filters */}
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="onboarding-search"
-                  placeholder="Search by email or org name..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9 bg-background"
-                />
-              </div>
-              <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                <SelectTrigger id="onboarding-source-filter" className="w-full sm:w-44 bg-background">
-                  <Instagram className="h-3.5 w-3.5 mr-2 text-muted-foreground" />
-                  <SelectValue placeholder="Source" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Sources</SelectItem>
-                  {ALL_SOURCES.map((src) => (
-                    <SelectItem key={src} value={src}>
-                      {SOURCE_LABELS[src]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select value={dateFilter} onValueChange={setDateFilter}>
-                <SelectTrigger id="onboarding-date-filter" className="w-full sm:w-36 bg-background">
-                  <SelectValue placeholder="Date range" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Time</SelectItem>
-                  <SelectItem value="today">Today</SelectItem>
-                  <SelectItem value="7days">Last 7 Days</SelectItem>
-                  <SelectItem value="30days">Last 30 Days</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CardHeader>
-
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-muted/10">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-6">Organization</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Source</TableHead>
-                  <TableHead className="text-right pr-6">Signed Up</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((row) => (
-                  <TableRow key={row.id} className="hover:bg-muted/30 transition-colors">
-                    <TableCell className="pl-6 font-medium">
-                      {row.org_name || (
-                        <span className="text-muted-foreground italic text-xs">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      {row.email}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        className={`text-[11px] font-medium border ${SOURCE_COLORS[row.source] ?? "bg-muted text-muted-foreground border-border"}`}
-                      >
-                        {SOURCE_LABELS[row.source] ?? row.source}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right text-muted-foreground text-sm pr-6 whitespace-nowrap">
-                      {format(new Date(row.created_at), "MMM d, yyyy · h:mm a")}
-                    </TableCell>
-                  </TableRow>
-                ))}
-
-                {filtered.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-center py-16 text-muted-foreground">
-                      <Megaphone className="h-10 w-10 mx-auto mb-3 opacity-20" />
-                      <p className="text-sm font-medium">No responses found</p>
-                      <p className="text-xs mt-1 opacity-70">
-                        {hasFilters
-                          ? "Try adjusting your filters"
-                          : "Responses will appear here as new users sign up"}
-                      </p>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+        {filtered.length === 0 ? (
+          filtering ? (
+            <EmptyState icon={SearchX} title="No matches" description="No response fits this search or source." />
+          ) : (
+            <EmptyState icon={Megaphone} title="No responses" description={`No one signed up in ${RANGE_LABEL[range]}.`} />
+          )
+        ) : (
+          <>
+            <ul className={listDivider}>
+              {pageRows.map((row) => (
+                <li key={row.id} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+                  <Initials name={row.org_name || row.email} className="h-8 w-8 text-[11px]" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium text-black dark:text-white">{row.org_name || row.email}</p>
+                    <p className="truncate text-[12px] text-black/45 dark:text-white/40">
+                      {row.org_name ? `${row.email} · ` : ""}
+                      {formatDateTime(row.created_at)}
+                    </p>
+                  </div>
+                  <StatusPill tone="neutral">{SOURCE_LABELS[row.source] ?? row.source}</StatusPill>
+                </li>
+              ))}
+            </ul>
+            <Pager page={page} pageCount={Math.ceil(filtered.length / PAGE_SIZE)} onPage={setPage} total={filtered.length} pageSize={PAGE_SIZE} />
+          </>
+        )}
+      </Panel>
+    </AdminPage>
   );
 }

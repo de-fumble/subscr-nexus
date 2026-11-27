@@ -51,7 +51,7 @@ const FindOrganizations = () => {
       setSearchingOrgs(true);
       try {
         const { data, error } = await supabase
-          .from("organizations")
+          .from("organization_profiles")
           .select("id, org_name, logo_url, email")
           .ilike("org_name", `%${searchQuery}%`)
           .limit(10);

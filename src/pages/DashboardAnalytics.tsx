@@ -1,60 +1,98 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { ArrowDownRight, ArrowUpRight, Info, Sparkles, TrendingDown, UserPlus, Users, Wallet } from "lucide-react";
+import { AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
-import { useNavigate } from "react-router-dom";
-import { TrendingUp, TrendingDown, DollarSign, Users, ArrowUpRight, Activity, CalendarDays, BarChart3, HelpCircle } from "lucide-react";
-import { AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from "recharts";
-import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarInset } from "@/components/ui/sidebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-
-import { useOrgRole } from "@/hooks/useOrgRole";
 import { EphemeralAIDialog } from "@/components/EphemeralAIDialog";
-import { Button } from "@/components/ui/button";
-import { Sparkles } from "lucide-react";
-import { AnalyticsPageSkeleton } from "@/components/DashboardSkeleton";
+import { PremiumLoader } from "@/components/PremiumLoader";
 import { FloatingSupport } from "@/components/FloatingSupport";
 import { getDashboardDataSource } from "@/lib/dataSource";
-import { APPLE_FONT, card, pageWrap, pageInner, sectionLabel, statValue, detailText, thCell, trRow, tdCell, tableDivider, pillBtn } from "@/lib/appleLayout";
+import { card } from "@/lib/appleLayout";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { PageBody, PageHeader, Panel, StatTile, headerPrimaryButton, headerSecondaryButton } from "@/components/pageKit";
+import {
+  AreaGradient,
+  CHART_PRIMARY,
+  ChartEmpty,
+  ChartTooltip,
+  DonutActiveShape,
+  chartActiveDot,
+  chartAxisProps,
+  chartColor,
+  chartCursorBar,
+  chartCursorLine,
+  chartGridProps,
+  chartTooltipMotion,
+  foldIntoOther,
+  formatNaira,
+  formatNairaCompact,
+  nairaAxisFormatter,
+  useChartMotion,
+} from "@/components/charts/chartKit";
 
-const COLORS = ["#000000", "#333333", "#666666", "#999999"];
+type Range = "6" | "12";
 
-interface Organization {
-  id: string;
-  org_name: string;
-  email: string;
-  logo_url?: string | null;
-}
+const RANGE_OPTIONS = [
+  { value: "6", label: "6M" },
+  { value: "12", label: "12M" },
+] as const;
 
-function ExplainPopover({ title, description, formula }: { title: string; description: string; formula?: string }) {
+/** A quiet "i" that explains how a figure is worked out */
+function Explain({ title, description, formula }: { title: string; description: string; formula?: string }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button className="inline-flex items-center gap-1 text-[10px] font-medium text-black/35 dark:text-white/35 hover:text-black dark:hover:text-white transition-colors px-1.5 py-0.5 rounded border border-black/10 dark:border-white/10 bg-transparent hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer">
-          <HelpCircle className="h-2.5 w-2.5" />
-          Explain
+        <button
+          type="button"
+          aria-label={`About ${title}`}
+          onClick={(e) => e.stopPropagation()}
+          className="flex h-6 w-6 items-center justify-center rounded-full text-black/25 transition-colors hover:bg-black/[0.05] hover:text-black/60 data-[state=open]:bg-black/[0.05] data-[state=open]:text-black/60 dark:text-white/30 dark:hover:bg-white/10 dark:hover:text-white/70"
+        >
+          <Info className="h-3.5 w-3.5" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 bg-white dark:bg-[#1c1c1e] rounded-[12px] border border-black/5 dark:border-white/5 shadow-[0_4px_20px_rgba(0,0,0,0.08)] p-4" side="top" align="start">
-        <p className="font-semibold text-xs text-black dark:text-white mb-1">{title}</p>
-        <p className="text-[11px] text-black/60 dark:text-white/60 leading-relaxed">{description}</p>
+      <PopoverContent className="w-72 p-4" side="bottom" align="end">
+        <p className="text-[13px] font-semibold text-black dark:text-white">{title}</p>
+        <p className="mt-1 text-[12px] leading-relaxed text-black/55 dark:text-white/55">{description}</p>
         {formula && (
-          <div className="mt-3 pt-3 border-t border-black/5 dark:border-white/5">
-            <p className="text-[9px] font-semibold uppercase tracking-wider text-black/40 dark:text-white/40 mb-1">Formula</p>
-            <code className="block text-[10px] bg-black/5 dark:bg-white/5 rounded-lg px-2.5 py-1.5 text-black dark:text-white">{formula}</code>
-          </div>
+          <code className="mt-3 block rounded-[8px] bg-black/[0.04] px-2.5 py-1.5 text-[11px] text-black/70 dark:bg-white/[0.06] dark:text-white/70">{formula}</code>
         )}
       </PopoverContent>
     </Popover>
   );
 }
 
+/** Change against the previous month, as a small coloured pill */
+function Delta({ value, suffix = "vs last month" }: { value: number; suffix?: string }) {
+  if (!Number.isFinite(value) || value === 0) {
+    return <span className="text-[12px] text-black/40 dark:text-white/40">No change {suffix}</span>;
+  }
+  const up = value > 0;
+  const Arrow = up ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[12px] text-black/45 dark:text-white/40">
+      <span
+        className={cn(
+          "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
+          up ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-red-500/10 text-red-600 dark:text-red-400",
+        )}
+      >
+        <Arrow className="h-3 w-3" strokeWidth={2.5} />
+        {Math.abs(value)}%
+      </span>
+      {suffix}
+    </span>
+  );
+}
+
 export default function DashboardAnalytics() {
   const navigate = useNavigate();
-  const { role, canAccessSettings } = useOrgRole();
   const [loading, setLoading] = useState(true);
-  const [organization, setOrganization] = useState<Organization | null>(null);
-  const [userEmail, setUserEmail] = useState<string | undefined>();
 
   const [stats, setStats] = useState({
     totalRevenue: 0,
@@ -64,16 +102,20 @@ export default function DashboardAnalytics() {
     activeSubscribers: 0,
     subscriberGrowth: 0,
     averageRevenue: 0,
-    churnRate: 0
+    churnRate: 0,
   });
 
-  const [revenueData, setRevenueData] = useState<Array<{ month: string; revenue: number; }>>([]);
-  const [planDistribution, setPlanDistribution] = useState<Array<{ name: string; value: number; }>>([]);
-  const [subscriberTrend, setSubscriberTrend] = useState<Array<{ month: string; subscribers: number; }>>([]);
-  const [visualizeTab, setVisualizeTab] = useState<'revenue' | 'acquisitions' | 'distribution'>('revenue');
+  const [revenueData, setRevenueData] = useState<Array<{ month: string; revenue: number }>>([]);
+  const [planDistribution, setPlanDistribution] = useState<Array<{ name: string; value: number }>>([]);
+  const [subscriberTrend, setSubscriberTrend] = useState<Array<{ month: string; subscribers: number }>>([]);
+  const [range, setRange] = useState<Range>("12");
+  const [activePlanIndex, setActivePlanIndex] = useState<number | undefined>(undefined);
+  const chartMotion = useChartMotion();
+  const barMotion = useChartMotion(120);
 
   useEffect(() => {
     fetchAnalyticsData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchAnalyticsData = async () => {
@@ -83,34 +125,31 @@ export default function DashboardAnalytics() {
         navigate("/auth");
         return;
       }
-      setUserEmail(user.email);
 
       let orgId = null;
-      const { data: ownedOrg } = await supabase.from("organizations").select("id, org_name, email, logo_url").eq("user_id", user.id).maybeSingle();
+      const { data: ownedOrg } = await supabase.from("organizations").select("id").eq("user_id", user.id).maybeSingle();
       if (ownedOrg) {
         orgId = ownedOrg.id;
-        setOrganization(ownedOrg);
       } else {
         const { data: membership } = await supabase.from("organization_members").select("org_id").eq("user_id", user.id).maybeSingle();
-        if (membership) {
-          orgId = membership.org_id;
-          const { data: memberOrg } = await supabase.from("organizations").select("id, org_name, email, logo_url").eq("id", membership.org_id).maybeSingle();
-          if (memberOrg) setOrganization(memberOrg);
-        }
+        if (membership) orgId = membership.org_id;
       }
       if (!orgId) return;
 
       const { data: analyticsData, error: analyticsError } = await supabase.functions.invoke("fetch-paystack-analytics", {
-        body: { orgId, dataSource: getDashboardDataSource() }
+        body: { orgId, dataSource: getDashboardDataSource() },
       });
-      
+
       if (analyticsError || !analyticsData) {
-         throw analyticsError || new Error("No data returned");
+        throw analyticsError || new Error("No data returned");
       }
 
       setRevenueData(analyticsData.revenueTrend || []);
       setSubscriberTrend(analyticsData.subscriberTrend || []);
-      setPlanDistribution(analyticsData.planDistribution ? analyticsData.planDistribution.map((p: any) => ({ name: p.name, value: p.count })) : []);
+      setPlanDistribution(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        analyticsData.planDistribution ? analyticsData.planDistribution.map((p: any) => ({ name: p.name, value: p.count })) : [],
+      );
 
       const trend = analyticsData.revenueTrend || [];
       const currentMonthRev = trend.length > 0 ? trend[trend.length - 1].revenue : 0;
@@ -125,9 +164,8 @@ export default function DashboardAnalytics() {
         activeSubscribers: analyticsData.activeSubscribers || 0,
         subscriberGrowth: analyticsData.subscriberGrowthRate || 0,
         averageRevenue: analyticsData.arpu || 0,
-        churnRate: analyticsData.churnRate || 0
+        churnRate: analyticsData.churnRate || 0,
       });
-
     } catch (error) {
       console.error("Error fetching analytics natively:", error);
       toast.error("Failed to load analytics");
@@ -136,422 +174,325 @@ export default function DashboardAnalytics() {
     }
   };
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-white dark:bg-[#1c1c1e] rounded-[10px] shadow-[0_4px_20px_rgba(0,0,0,0.1)] border-none p-3" style={{ fontFamily: APPLE_FONT }}>
-          <p className="font-semibold text-xs text-black/50 dark:text-white/50 mb-1.5">{label}</p>
-          {payload.map((entry: any, index: number) => (
-            <div key={index} className="flex items-center gap-2">
-              <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: entry.color }} />
-              <p className="font-semibold text-[13px] text-black dark:text-white">
-                {entry.name === 'revenue'
-                  ? `₦${Number(entry.value).toLocaleString()}`
-                  : `${entry.value} ${entry.name}`}
-              </p>
-            </div>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
+  const aiButton = (variant: "header" | "card") => (
+    <EphemeralAIDialog
+      analyticsData={{
+        totalRevenue: stats.totalRevenue,
+        revenueGrowth: stats.revenueGrowth,
+        activeSubscribers: stats.activeSubscribers,
+        subscriberGrowth: stats.subscriberGrowth,
+        averageRevenue: stats.averageRevenue,
+        churnRate: stats.churnRate,
+        revenueData,
+        planDistribution,
+      }}
+    >
+      {variant === "header" ? (
+        <button className={headerPrimaryButton} disabled={loading}>
+          <Sparkles className="h-3.5 w-3.5" />
+          AI report
+        </button>
+      ) : (
+        <button className={cn(headerSecondaryButton, "h-9 px-4 text-[13px]")}>Generate report</button>
+      )}
+    </EphemeralAIDialog>
+  );
+
+  const header = <PageHeader title="Analytics" actions={aiButton("header")} />;
 
   if (loading) {
     return (
-      <SidebarInset>
-        <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-          <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-          <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Advanced Analytics</h1>
-        </header>
-        <AnalyticsPageSkeleton />
+      <SidebarInset className="flex flex-1 flex-col">
+        {header}
+        <PremiumLoader message="Loading analytics" variant="analytics" />
         <FloatingSupport />
       </SidebarInset>
     );
   }
 
-  const tooltipStyle = {
-    backgroundColor: "white",
-    border: "none",
-    borderRadius: 10,
-    fontSize: 12,
-    boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
-    fontFamily: APPLE_FONT,
-    padding: "6px 12px",
-  } as const;
+  const months = Number(range);
+  const revenueSeries = revenueData.slice(-months);
+  const acquisitionSeries = subscriberTrend.slice(-months);
+  const revenueMax = revenueSeries.reduce((max, point) => Math.max(max, point.revenue), 0);
+  const hasRevenue = revenueSeries.some((point) => point.revenue > 0);
+  const hasAcquisitions = acquisitionSeries.some((point) => point.subscribers > 0);
+  const rangeRevenue = revenueSeries.reduce((sum, point) => sum + point.revenue, 0);
+  const newThisMonth = subscriberTrend.length > 0 ? subscriberTrend[subscriberTrend.length - 1].subscribers : 0;
+  const newInRange = acquisitionSeries.reduce((sum, point) => sum + point.subscribers, 0);
 
-  const axisStyle = {
-    fontSize: 11,
-    fill: "rgba(0,0,0,0.28)",
-    fontFamily: APPLE_FONT,
-  } as const;
+  // Plans keep their colour by position in the API's plan list; a long tail folds into "Other"
+  const planSlices = foldIntoOther(
+    planDistribution.map((plan, index) => ({ ...plan, color: chartColor(index) })),
+    6,
+  );
+  const planTotal = planSlices.reduce((sum, plan) => sum + plan.value, 0);
+  const activePlan = activePlanIndex !== undefined ? planSlices[activePlanIndex] : undefined;
 
   return (
-    <SidebarInset className="flex-1 flex flex-col">
-      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-        <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-        <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Advanced Analytics</h1>
-      </header>
+    <SidebarInset className="flex flex-1 flex-col">
+      {header}
 
-      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
-
-          {/* Premium AI Banner */}
-          <div className="relative overflow-hidden rounded-[16px] bg-white dark:bg-[#1c1c1e] shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] p-5 sm:p-6 group transition-all duration-300">
-            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
-              <div className="flex items-start gap-4">
-                <div className="shrink-0 h-10 w-10 rounded-xl bg-black/5 dark:bg-white/8 flex items-center justify-center">
-                  <Sparkles className="h-5 w-5 text-black/50 dark:text-white/50" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <h2 className="text-[14px] font-semibold text-black dark:text-white">
-                      Intelligent Insights
-                    </h2>
-                    <span className="px-1.5 py-0.5 text-[9px] font-semibold tracking-wider uppercase rounded-full border border-black/10 dark:border-white/10 text-black/60 dark:text-white/60 bg-black/5 dark:bg-white/5">
-                      AI
-                    </span>
-                  </div>
-                  <p className="text-black/40 dark:text-white/40 text-[12px] max-w-lg leading-relaxed">
-                    Leverage our AI-driven analysis engine to uncover hidden trends in your subscriber base, predict churn, and discover exact pathways to accelerate MRR.
-                  </p>
-                </div>
+      <PageBody>
+        {/* ── Revenue ─────────────────────────────────────────── */}
+        <section className={cn(card, "overflow-hidden")}>
+          <div className="flex flex-col gap-5 px-4 pt-5 sm:flex-row sm:items-start sm:justify-between sm:px-6 sm:pt-6">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1">
+                <p className="text-[13px] font-medium text-black/50 dark:text-white/50">Revenue this month</p>
+                <Explain
+                  title="Current month revenue"
+                  description="Everything collected in the current calendar month, from subscriptions and one-time payments."
+                  formula="Σ(transactions paid this month)"
+                />
               </div>
-
-              <div className="shrink-0 flex flex-col items-start md:items-end gap-1.5">
-                <EphemeralAIDialog analyticsData={{
-                  totalRevenue: stats.totalRevenue,
-                  revenueGrowth: stats.revenueGrowth,
-                  activeSubscribers: stats.activeSubscribers,
-                  subscriberGrowth: stats.subscriberGrowth,
-                  averageRevenue: stats.averageRevenue,
-                  churnRate: stats.churnRate,
-                  revenueData,
-                  planDistribution
-                }}>
-                  <button className={pillBtn}>
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Generate AI Report
-                  </button>
-                </EphemeralAIDialog>
-                <p className="text-[9px] text-black/25 dark:text-white/25">Powered by Recurra AI · Updated live</p>
+              <p
+                className="mt-1.5 truncate text-[34px] font-semibold leading-none tracking-[-0.035em] text-black tabular-nums sm:text-[42px] dark:text-white"
+                title={formatNaira(stats.currentMonthRevenue)}
+              >
+                <AnimatedNumber value={stats.currentMonthRevenue} format={formatNaira} />
+              </p>
+              <div className="mt-2.5">
+                <Delta value={stats.revenueGrowth} />
               </div>
             </div>
+
+            <dl className="grid grid-cols-2 gap-x-8 gap-y-1 border-t border-black/[0.05] pt-4 sm:border-0 sm:pt-1 sm:text-right dark:border-white/[0.06]">
+              <div>
+                <dt className="flex items-center gap-0.5 text-[12px] text-black/45 sm:justify-end dark:text-white/40">
+                  MRR
+                  <Explain
+                    title="Monthly recurring revenue"
+                    description="What your active subscriptions bring in each month, at their current prices."
+                    formula="Σ(price of each active subscription)"
+                  />
+                </dt>
+                <dd className="text-[17px] font-semibold tracking-[-0.02em] text-black tabular-nums dark:text-white" title={formatNaira(stats.mrr)}>
+                  <AnimatedNumber value={stats.mrr} format={formatNairaCompact} />
+                </dd>
+              </div>
+              <div>
+                <dt className="flex items-center gap-0.5 text-[12px] text-black/45 sm:justify-end dark:text-white/40">
+                  Lifetime
+                  <Explain
+                    title="Lifetime revenue"
+                    description="Everything collected since your organisation joined, from subscriptions and one-time payments."
+                    formula="Σ(subscription txns) + Σ(one-time payments)"
+                  />
+                </dt>
+                <dd className="text-[17px] font-semibold tracking-[-0.02em] text-black tabular-nums dark:text-white" title={formatNaira(stats.totalRevenue)}>
+                  <AnimatedNumber value={stats.totalRevenue} format={formatNairaCompact} />
+                </dd>
+              </div>
+            </dl>
           </div>
 
-          {/* Core Metrics */}
-          <div>
-            <p className={sectionLabel}>Key Performance Indicators</p>
-            <div className="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
-              
-              <div className={`${card} px-4 py-4 flex flex-col justify-between h-full`}>
-                <div className="flex items-center justify-between space-y-0 mb-3">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] flex items-center gap-1">
-                    Lifetime Rev
-                    <ExplainPopover
-                      title="Lifetime Revenue"
-                      description="The total cumulative revenue collected from all subscription payments and one-time payments since the organization was created."
-                      formula="Σ(Subscription Txns) + Σ(One-Time Payments)"
-                    />
-                  </p>
-                  <DollarSign className="h-3.5 w-3.5 text-black/30 dark:text-white/30" />
-                </div>
-                <div>
-                  <p className={statValue}>₦{(stats.totalRevenue / 1000).toLocaleString()}k</p>
-                  <p className={`text-[10px] font-medium mt-1 flex items-center ${stats.revenueGrowth >= 0 ? "text-emerald-500" : "text-rose-500"}`}>
-                    {stats.revenueGrowth >= 0 ? <TrendingUp className="h-3 w-3 mr-0.5" /> : <TrendingDown className="h-3 w-3 mr-0.5" />}
-                    {stats.revenueGrowth >= 0 ? "+" : ""}{stats.revenueGrowth}% all time
-                  </p>
-                </div>
-              </div>
-
-              <div className={`${card} px-4 py-4 flex flex-col justify-between h-full`}>
-                <div className="flex items-center justify-between space-y-0 mb-3">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] flex items-center gap-1">
-                    MRR
-                    <ExplainPopover
-                      title="Monthly Recurring Revenue (MRR)"
-                      description="The predictable revenue your business generates from all currently active subscriptions each month."
-                      formula="Σ(Price of each Active Subscription)"
-                    />
-                  </p>
-                  <Activity className="h-3.5 w-3.5 text-black/30 dark:text-white/30" />
-                </div>
-                <div>
-                  <p className={statValue}>₦{stats.mrr.toLocaleString()}</p>
-                  <p className="text-[10px] font-medium mt-1 text-black/30 dark:text-white/30">
-                    From {stats.activeSubscribers} subs
-                  </p>
-                </div>
-              </div>
-
-              <div className={`${card} px-4 py-4 flex flex-col justify-between h-full`}>
-                <div className="flex items-center justify-between space-y-0 mb-3">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] flex items-center gap-1">
-                    This Month
-                    <ExplainPopover
-                      title="Current Month Revenue"
-                      description="The total revenue captured specifically within the current calendar month."
-                      formula="Σ(All transactions paid in current calendar month)"
-                    />
-                  </p>
-                  <CalendarDays className="h-3.5 w-3.5 text-black/30 dark:text-white/30" />
-                </div>
-                <div>
-                  <p className={statValue}>₦{stats.currentMonthRevenue.toLocaleString()}</p>
-                  <p className={`text-[10px] font-medium mt-1 flex items-center ${stats.revenueGrowth >= 0 ? "text-emerald-500" : "text-rose-500"}`}>
-                    {stats.revenueGrowth >= 0 ? <TrendingUp className="h-3 w-3 mr-0.5" /> : <TrendingDown className="h-3 w-3 mr-0.5" />}
-                    {stats.revenueGrowth >= 0 ? "+" : ""}{stats.revenueGrowth}% vs last mo
-                  </p>
-                </div>
-              </div>
-
-              <div className={`${card} px-4 py-4 flex flex-col justify-between h-full`}>
-                <div className="flex items-center justify-between pb-3">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] flex items-center gap-1">
-                    Active Subs
-                    <ExplainPopover
-                      title="Active Subscriptions"
-                      description="The total count of subscriber records currently in an 'active' status."
-                    />
-                  </p>
-                  <Users className="h-3.5 w-3.5 text-black/30 dark:text-white/30" />
-                </div>
-                <div>
-                  <p className={statValue}>{stats.activeSubscribers}</p>
-                  <p className="text-[10px] text-black/30 dark:text-white/30 mt-1">+{stats.subscriberGrowth}% growth</p>
-                </div>
-              </div>
-
-              <div className={`${card} px-4 py-4 flex flex-col justify-between h-full`}>
-                <div className="flex items-center justify-between pb-3">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] flex items-center gap-1">
-                    ARPU
-                    <ExplainPopover
-                      title="Average Revenue Per User (ARPU)"
-                      description="The average amount of monthly recurring revenue generated per active subscriber."
-                      formula="MRR ÷ Active Subscribers"
-                    />
-                  </p>
-                  <BarChart3 className="h-3.5 w-3.5 text-black/30 dark:text-white/30" />
-                </div>
-                <div>
-                  <p className={statValue}>₦{Math.round(stats.averageRevenue).toLocaleString()}</p>
-                  <p className="text-[10px] text-black/30 dark:text-white/30 mt-1">Per active user</p>
-                </div>
-              </div>
-
-              <div className={`${card} px-4 py-4 flex flex-col justify-between h-full`}>
-                <div className="flex items-center justify-between pb-3">
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] flex items-center gap-1">
-                    Churn Rate
-                    <ExplainPopover
-                      title="Platform Churn Rate"
-                      description="The percentage of all-time subscribers who have cancelled or not renewed their subscription."
-                      formula="(Cancelled Subs ÷ Total All-Time Subs) × 100"
-                    />
-                  </p>
-                  <TrendingDown className="h-3.5 w-3.5 text-black/30 dark:text-white/30" />
-                </div>
-                <div>
-                  <p className={statValue}>{stats.churnRate}%</p>
-                  <p className="text-[10px] text-black/30 dark:text-white/30 mt-1">Cancelled plans</p>
-                </div>
-              </div>
-
-            </div>
+          <div className="mt-4 flex items-center justify-between gap-3 px-4 sm:px-6">
+            <p className="text-[12px] text-black/45 tabular-nums dark:text-white/40">
+              {formatNaira(rangeRevenue)} in the last {months} months
+            </p>
+            <SegmentedControl<Range> label="Chart range" value={range} onChange={setRange} options={RANGE_OPTIONS} />
           </div>
 
-          {/* Revenue Velocity */}
-          <div className={card}>
-            <div className="flex items-center justify-between border-b border-black/5 dark:border-white/5 py-3 px-5">
-              <div className="flex items-center gap-2">
-                <Activity className="h-3.5 w-3.5 text-black/45 dark:text-white/45" />
-                <span className="text-[13px] font-semibold text-black dark:text-white">Revenue Velocity</span>
-                <span className="text-[11px] text-black/30 dark:text-white/30 hidden sm:inline">· Trailing 12-month</span>
-              </div>
-              <ExplainPopover
-                title="Revenue Velocity"
-                description="A 12-month rolling view of all revenue captured each calendar month. Each data point represents the sum of all successful subscription charges and one-time payments made within that month."
-                formula="Monthly Total = Σ(Subscription Txns) + Σ(OTP Txns)"
-              />
-            </div>
-            <div className="p-4">
-              <ResponsiveContainer width="100%" height={160}>
-                <AreaChart data={revenueData} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
+          <div className="h-[220px] px-1 pb-3 pt-2 sm:h-[260px] sm:px-3">
+            {hasRevenue ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart key={range} data={revenueSeries} margin={{ top: 12, right: 14, left: 0, bottom: 0 }}>
                   <defs>
-                    <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#000000" stopOpacity={0.12} />
-                      <stop offset="95%" stopColor="#000000" stopOpacity={0.01} />
-                    </linearGradient>
+                    <AreaGradient id="analyticsRevenueWash" color={CHART_PRIMARY} />
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.04)" />
-                  <XAxis
-                    dataKey="month"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={axisStyle}
-                    dy={6}
-                    tickFormatter={(v) => v.split(' ')[0]}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={axisStyle}
-                    tickFormatter={(v) => `₦${(v / 1000).toFixed(0)}k`}
-                    width={48}
-                  />
-                  <Tooltip content={<CustomTooltip />} cursor={{ stroke: "rgba(0,0,0,0.05)", strokeWidth: 1 }} />
+                  <CartesianGrid {...chartGridProps} />
+                  <XAxis dataKey="month" {...chartAxisProps} dy={6} minTickGap={12} tickFormatter={(v) => String(v).split(" ")[0]} />
+                  <YAxis {...chartAxisProps} width={54} allowDecimals={false} tickFormatter={nairaAxisFormatter(revenueMax)} />
+                  <Tooltip {...chartTooltipMotion} cursor={chartCursorLine} content={<ChartTooltip valueFormatter={formatNaira} />} />
                   <Area
                     type="monotone"
                     dataKey="revenue"
-                    stroke="rgba(0,0,0,0.4)"
-                    strokeWidth={1.5}
-                    fillOpacity={1}
-                    fill="url(#colorRevenue)"
-                    activeDot={{ r: 4, strokeWidth: 0, fill: "rgba(0,0,0,0.6)" }}
+                    name="Revenue"
+                    stroke={CHART_PRIMARY}
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    fill="url(#analyticsRevenueWash)"
+                    activeDot={chartActiveDot(CHART_PRIMARY)}
+                    {...chartMotion}
                   />
                 </AreaChart>
               </ResponsiveContainer>
-            </div>
+            ) : (
+              <ChartEmpty message="Revenue will chart here once payments arrive" />
+            )}
           </div>
+        </section>
 
-          {/* Visualize Section */}
-          <div className={card}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-black/5 dark:border-white/5 py-3 px-5">
-              <div className="flex items-center gap-2">
-                <BarChart3 className="h-3.5 w-3.5 text-black/45 dark:text-white/45" />
-                <span className="text-[13px] font-semibold text-black dark:text-white">Visualize</span>
-                <span className="text-[11px] text-black/30 dark:text-white/30 hidden sm:inline">· Choose a dataset to explore</span>
-              </div>
-              <div className="flex items-center gap-1 bg-black/5 dark:bg-white/6 rounded-full p-0.5">
-                {(['revenue', 'acquisitions', 'distribution'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setVisualizeTab(tab)}
-                    className={cn(
-                      "px-3 py-1 text-[11px] font-semibold rounded-full transition-all duration-200",
-                      visualizeTab === tab
-                        ? "bg-white dark:bg-white/12 text-black dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
-                        : "text-black/40 dark:text-white/40 hover:text-black/60"
-                    )}
-                  >
-                    {tab === 'revenue' ? 'Revenue' : tab === 'acquisitions' ? 'Acquisitions' : 'Plan Split'}
-                  </button>
-                ))}
-              </div>
+        {/* ── Subscribers ─────────────────────────────────────── */}
+        <section className="stagger-rows grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatTile
+            icon={Users}
+            tone="accent"
+            label="Active subscribers"
+            value={<AnimatedNumber value={stats.activeSubscribers} />}
+            detail={stats.subscriberGrowth ? `${stats.subscriberGrowth > 0 ? "+" : ""}${stats.subscriberGrowth}% growth` : "Steady"}
+            corner={<Explain title="Active subscribers" description="Subscribers whose subscription is currently active." />}
+          />
+          <StatTile
+            icon={UserPlus}
+            tone="accent"
+            label="New this month"
+            value={<AnimatedNumber value={newThisMonth} />}
+            detail={`${newInRange.toLocaleString()} in ${months} months`}
+          />
+          <StatTile
+            icon={Wallet}
+            tone="accent"
+            label="Revenue per subscriber"
+            value={<AnimatedNumber value={stats.averageRevenue} format={formatNairaCompact} />}
+            detail="Monthly average"
+            corner={
+              <Explain
+                title="Average revenue per user"
+                description="The average monthly recurring revenue from each active subscriber."
+                formula="MRR ÷ active subscribers"
+              />
+            }
+          />
+          <StatTile
+            icon={TrendingDown}
+            tone={stats.churnRate > 10 ? "warning" : "accent"}
+            label="Churn rate"
+            value={<AnimatedNumber value={stats.churnRate} format={(v) => `${Math.round(v * 10) / 10}%`} />}
+            detail="Cancelled or lapsed"
+            corner={
+              <Explain
+                title="Churn rate"
+                description="The share of all subscribers you've ever had who have cancelled or not renewed."
+                formula="(cancelled ÷ all-time subscribers) × 100"
+              />
+            }
+          />
+        </section>
+
+        {/* ── Breakdown ───────────────────────────────────────── */}
+        <section className="grid grid-cols-1 gap-3 lg:grid-cols-5">
+          <Panel title="New subscribers" subtitle={`Sign-ups per month, last ${months} months`} className="lg:col-span-3">
+            <div className="h-[230px] px-1 pb-3 pt-3 sm:px-3">
+              {hasAcquisitions ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart key={range} data={acquisitionSeries} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                    <CartesianGrid {...chartGridProps} />
+                    <XAxis dataKey="month" {...chartAxisProps} dy={6} minTickGap={8} tickFormatter={(v) => String(v).split(" ")[0]} />
+                    <YAxis {...chartAxisProps} allowDecimals={false} width={34} />
+                    <Tooltip {...chartTooltipMotion} cursor={chartCursorBar} content={<ChartTooltip valueFormatter={(v) => `${Math.round(v)} new`} />} />
+                    <Bar dataKey="subscribers" name="New subscribers" fill={CHART_PRIMARY} radius={[4, 4, 0, 0]} maxBarSize={24} {...barMotion} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <ChartEmpty message={`No new subscribers in the last ${months} months`} />
+              )}
             </div>
-            
-            <div className="p-5">
-              {visualizeTab === 'revenue' && (
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <p className="text-[11px] text-black/40 dark:text-white/40">Monthly revenue over the last 12 months</p>
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <div className="w-1.5 h-1.5 rounded-full bg-black/60" />
-                      <span className="text-black/45 dark:text-white/45 font-medium">Revenue (₦)</span>
-                    </div>
-                  </div>
-                  <ResponsiveContainer width="100%" height={240}>
-                    <AreaChart data={revenueData} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="vizRevenue" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#000000" stopOpacity={0.12} />
-                          <stop offset="95%" stopColor="#000000" stopOpacity={0.01} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.04)" />
-                      <XAxis dataKey="month" axisLine={false} tickLine={false} tick={axisStyle} dy={8} />
-                      <YAxis axisLine={false} tickLine={false} tick={axisStyle} tickFormatter={(v) => `₦${(v/1000).toFixed(0)}k`} width={48} />
-                      <Tooltip content={<CustomTooltip />} cursor={{ stroke: "rgba(0,0,0,0.05)", strokeWidth: 1 }} />
-                      <Area type="monotone" dataKey="revenue" stroke="rgba(0,0,0,0.4)" strokeWidth={1.5} fillOpacity={1} fill="url(#vizRevenue)" activeDot={{ r: 4, strokeWidth: 0, fill: "rgba(0,0,0,0.6)" }} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-              
-              {visualizeTab === 'acquisitions' && (
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <p className="text-[11px] text-black/40 dark:text-white/40">New subscribers signed up per month</p>
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <div className="w-1.5 h-1.5 rounded-full bg-black/40" />
-                      <span className="text-black/45 dark:text-white/45 font-medium">Subscribers</span>
-                    </div>
-                  </div>
-                  <ResponsiveContainer width="100%" height={240}>
-                    <BarChart data={subscriberTrend} margin={{ top: 20, right: 12, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.04)" />
-                      <XAxis dataKey="month" axisLine={false} tickLine={false} tick={axisStyle} dy={6} tickFormatter={(v) => v.split(' ')[0]} />
-                      <YAxis axisLine={false} tickLine={false} tick={axisStyle} allowDecimals={false} width={30} />
-                      <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(0,0,0,0.015)' }} />
-                      <Bar dataKey="subscribers" fill="rgba(0,0,0,0.4)" radius={[4, 4, 0, 0]} maxBarSize={32}>
-                        <LabelList dataKey="subscribers" position="top" style={{ fill: "rgba(0,0,0,0.4)", fontSize: 10, fontFamily: APPLE_FONT }} formatter={(v: number) => v > 0 ? v : ''} />
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-              
-              {visualizeTab === 'distribution' && (
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <p className="text-[11px] text-black/40 dark:text-white/40">Active subscribers across each plan</p>
-                    <ExplainPopover
-                      title="Plan Distribution"
-                      description="A breakdown of your currently active subscribers across each plan. This shows which plans are most popular."
-                    />
-                  </div>
-                  <div className="flex flex-col lg:flex-row items-center gap-6">
-                    <div className="flex-1 w-full h-[240px]">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie
-                            data={planDistribution}
-                            cx="50%" cy="50%"
-                            innerRadius={55}
-                            outerRadius={85}
-                            paddingAngle={2}
-                            dataKey="value"
-                            stroke="none"
-                          >
-                            {planDistribution.map((_, index) => (
-                              <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length] || "#000000"} className="hover:opacity-80 transition-opacity outline-none" />
-                            ))}
-                          </Pie>
-                          <Tooltip content={<CustomTooltip />} />
-                          <Legend
-                            iconType="circle"
-                            iconSize={6}
-                            formatter={(value) => <span className="text-[11px] text-black/50 dark:text-white/50" style={{ fontFamily: APPLE_FONT }}>{value}</span>}
+          </Panel>
+
+          <Panel
+            title="Plan split"
+            subtitle="Active subscribers by plan"
+            className="lg:col-span-2"
+            actions={<Explain title="Plan split" description="How your active subscribers are spread across your plans." />}
+          >
+            {planSlices.length === 0 ? (
+              <div className="h-[230px]">
+                <ChartEmpty message="No active plans yet" />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4 px-4 pb-4 pt-2 sm:flex-row sm:items-center lg:flex-col lg:items-stretch xl:flex-row xl:items-center sm:px-5">
+                <div className="relative mx-auto h-[176px] w-[176px] shrink-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={planSlices}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={58}
+                        outerRadius={82}
+                        startAngle={90}
+                        endAngle={-270}
+                        stroke="#fff"
+                        strokeWidth={2}
+                        cornerRadius={4}
+                        activeIndex={activePlanIndex}
+                        activeShape={DonutActiveShape}
+                        onMouseEnter={(_, index) => setActivePlanIndex(index)}
+                        onMouseLeave={() => setActivePlanIndex(undefined)}
+                        {...chartMotion}
+                      >
+                        {planSlices.map((plan, index) => (
+                          <Cell
+                            key={plan.name}
+                            fill={plan.color}
+                            fillOpacity={activePlanIndex === undefined || activePlanIndex === index ? 1 : 0.3}
+                            style={{ transition: "fill-opacity 200ms var(--ease-out)", outline: "none" }}
                           />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                    <div className="w-full lg:w-64 shrink-0 space-y-1.5">
-                      {planDistribution.length === 0 && <p className="text-center text-[11px] text-black/30 dark:text-white/30 py-4">No active plans found.</p>}
-                      {planDistribution.map((plan, idx) => (
-                        <div key={idx} className="flex items-center justify-between p-2.5 rounded-[10px] border border-black/5 dark:border-white/5 bg-black/[0.01] hover:bg-black/[0.02] transition-colors">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: COLORS[idx % COLORS.length] || "#000000" }} />
-                            <span className="text-[11px] font-medium truncate max-w-[120px] text-black/60 dark:text-white/60" title={plan.name}>{plan.name}</span>
-                          </div>
-                          <div className="text-right text-[11px]">
-                            <span className="font-bold text-black dark:text-white">{plan.value}</span>
-                            <span className="text-[10px] text-black/30 dark:text-white/30 ml-1">({((plan.value / (stats.activeSubscribers || 1)) * 100).toFixed(1)}%)</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </Pie>
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-[22px] font-semibold tracking-[-0.02em] text-black tabular-nums dark:text-white">
+                      <AnimatedNumber value={activePlan ? activePlan.value : planTotal} duration={500} />
+                    </span>
+                    <span className="max-w-[96px] truncate text-[11px] text-black/45 dark:text-white/40">
+                      {activePlan ? activePlan.name : "Subscribers"}
+                    </span>
                   </div>
                 </div>
-              )}
+
+                <ul className="min-w-0 flex-1 space-y-0.5">
+                  {planSlices.map((plan, idx) => (
+                    <li
+                      key={plan.name}
+                      onMouseEnter={() => setActivePlanIndex(idx)}
+                      onMouseLeave={() => setActivePlanIndex(undefined)}
+                      className={cn(
+                        "flex items-center justify-between gap-3 rounded-[8px] px-2 py-1.5 transition-[background-color,opacity] duration-200 ease-apple",
+                        activePlanIndex === idx && "bg-black/[0.035] dark:bg-white/[0.05]",
+                        activePlanIndex !== undefined && activePlanIndex !== idx && "opacity-45",
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: plan.color }} />
+                        <span className="truncate text-[12px] text-black/70 dark:text-white/65" title={plan.name}>
+                          {plan.name}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[12px] tabular-nums">
+                        <span className="font-semibold text-black dark:text-white">{plan.value}</span>
+                        <span className="ml-1.5 text-black/35 dark:text-white/35">{Math.round((plan.value / (planTotal || 1)) * 100)}%</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </Panel>
+        </section>
+
+        {/* ── AI ──────────────────────────────────────────────── */}
+        <section className={cn(card, "flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5")}>
+          <div className="flex items-start gap-3.5">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-gradient-to-b from-accent/15 to-accent/5 text-accent">
+              <Sparkles className="h-[18px] w-[18px]" />
+            </span>
+            <div>
+              <p className="text-[14px] font-semibold text-black dark:text-white">Ask Recurra AI</p>
+              <p className="mt-0.5 max-w-lg text-[12px] leading-relaxed text-black/45 dark:text-white/45">
+                A written read of these numbers: what's driving revenue, where churn is coming from, and what to try next.
+              </p>
             </div>
           </div>
-
-        </div>
-        <FloatingSupport />
-      </main>
+          <div className="pl-[54px] sm:pl-0">{aiButton("card")}</div>
+        </section>
+      </PageBody>
+      <FloatingSupport />
     </SidebarInset>
   );
 }

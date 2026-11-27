@@ -101,10 +101,7 @@ const UserDashboard = () => {
           subscription_plans (
             name,
             currency,
-            organizations (
-              org_name,
-              logo_url
-            )
+            org_id
           )
         `)
         .eq("email", email)
@@ -112,11 +109,19 @@ const UserDashboard = () => {
 
       if (error) throw error;
 
+      // Organisation names and logos come from the public profile view; subscribers
+      // can't read the organisations table itself
+      const orgIds = [...new Set((data || []).map((sub) => sub.subscription_plans?.org_id).filter(Boolean))] as string[];
+      const { data: profiles } = orgIds.length
+        ? await supabase.from("organization_profiles").select("id, org_name, logo_url").in("id", orgIds)
+        : { data: [] };
+      const profileById = new Map((profiles || []).map((p) => [p.id, p]));
+
       const mapped = (data || []).map((sub: any) => ({
         id: sub.id,
         plan_name: sub.subscription_plans?.name || "Unknown Plan",
-        org_name: sub.subscription_plans?.organizations?.org_name || "Unknown Org",
-        org_logo: sub.subscription_plans?.organizations?.logo_url || null,
+        org_name: profileById.get(sub.subscription_plans?.org_id)?.org_name || "Unknown Org",
+        org_logo: profileById.get(sub.subscription_plans?.org_id)?.logo_url || null,
         amount: sub.amount,
         currency: sub.subscription_plans?.currency || "NGN",
         next_payment_date: sub.next_payment_date,

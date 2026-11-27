@@ -8,6 +8,11 @@ interface SuperAdminRouteGuardProps {
   children: React.ReactNode;
 }
 
+/**
+ * Standalone permission guard for a single core-panel page.
+ * Routes under SuperAdminLayout don't need it: the layout runs the same check once
+ * and re-evaluates it on every navigation without remounting.
+ */
 export function SuperAdminRouteGuard({ children }: SuperAdminRouteGuardProps) {
   const { hasPanelAccess, canAccess, loading, departments, isSuperadmin } = useSuperadmin();
   const location = useLocation();
@@ -23,12 +28,7 @@ export function SuperAdminRouteGuard({ children }: SuperAdminRouteGuardProps) {
 
     if (!canAccess(location.pathname)) {
       toast.error("Access denied. You don't have permission for this section.");
-      const fallback = isSuperadmin
-        ? "/superadmin"
-        : departments.length > 0
-          ? getFirstAccessibleRoute(canAccess)
-          : "/dashboard";
-      navigate(fallback);
+      navigate(fallbackRoute(isSuperadmin, departments.length, canAccess));
     }
   }, [loading, hasPanelAccess, canAccess, location.pathname, navigate, isSuperadmin, departments]);
 
@@ -41,6 +41,12 @@ export function SuperAdminRouteGuard({ children }: SuperAdminRouteGuardProps) {
   }
 
   return <>{children}</>;
+}
+
+/** Where to send someone who opened a section their departments don't cover */
+export function fallbackRoute(isSuperadmin: boolean, departmentCount: number, canAccess: (path: string) => boolean) {
+  if (isSuperadmin) return "/superadmin";
+  return departmentCount > 0 ? getFirstAccessibleRoute(canAccess) : "/dashboard";
 }
 
 function getFirstAccessibleRoute(canAccess: (path: string) => boolean): string {

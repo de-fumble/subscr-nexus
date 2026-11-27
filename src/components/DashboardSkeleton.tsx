@@ -1,33 +1,38 @@
 import { PremiumLoader } from "@/components/PremiumLoader";
 
+/*
+ * Named loading states for specific pages. Inside the signed-in layout each one is a
+ * skeleton shaped like its page; outside it, the branded loader.
+ */
+
 interface DashboardSkeletonProps {
   showSidebar?: boolean;
 }
 
 export function DashboardSkeleton(_props: DashboardSkeletonProps) {
-  return <PremiumLoader message="Loading dashboard..." size="lg" />;
+  return <PremiumLoader variant="dashboard" message="Loading dashboard" size="lg" />;
 }
 
 export function PageLoadingSkeleton() {
-  return <PremiumLoader message="Loading..." size="lg" />;
+  return <PremiumLoader variant="list" message="Loading" size="lg" />;
 }
 
 export function SettingsPageSkeleton() {
-  return <PremiumLoader message="Loading settings..." size="lg" />;
+  return <PremiumLoader variant="form" message="Loading settings" size="lg" />;
 }
 
 export function AnalyticsPageSkeleton() {
-  return <PremiumLoader message="Loading analytics..." size="lg" />;
+  return <PremiumLoader variant="analytics" message="Loading analytics" size="lg" />;
 }
 
 export function ProfilePageSkeleton() {
-  return <PremiumLoader message="Loading profile..." size="lg" />;
+  return <PremiumLoader variant="form" message="Loading profile" size="lg" />;
 }
 
 export function PlansPageSkeleton() {
-  return <PremiumLoader message="Loading plans..." size="lg" />;
+  return <PremiumLoader variant="cards" message="Loading plans" size="lg" />;
 }
 
 export function SubscribersPageSkeleton() {
-  return <PremiumLoader message="Loading subscribers..." size="lg" />;
+  return <PremiumLoader variant="list" message="Loading subscribers" size="lg" />;
 }

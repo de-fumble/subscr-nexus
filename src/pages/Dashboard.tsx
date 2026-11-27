@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Wallet, Users, Download, Filter, Eye, EyeOff, Edit2, Loader2, ChevronRight, AlertTriangle, ArrowUpRight, RotateCcw, PlayCircle, Sparkles } from "lucide-react";
+import { Wallet, Users, Filter, Edit2, ChevronRight, AlertTriangle, ArrowUpRight, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import * as XLSX from "xlsx";
 import { SubscriberManagementDialog } from "@/components/SubscriberManagementDialog";
 import { SidebarInset, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
@@ -25,8 +25,61 @@ import { FounderInsight } from "@/components/FounderInsight";
 import { KYCApprovalModal } from "@/components/KYCApprovalModal";
 import logoSvg from "@/assets/logo.svg";
 import { getDashboardDataSource } from "@/lib/dataSource";
+import { cn } from "@/lib/utils";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { OverviewHero } from "@/components/OverviewHero";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import {
+  AreaGradient,
+  CHART_OTHER,
+  CHART_PALETTE,
+  CHART_PRIMARY,
+  ChartEmpty,
+  ChartTooltip,
+  DonutActiveShape,
+  chartActiveDot,
+  chartAxisProps,
+  chartCursorLine,
+  chartGridProps,
+  chartTooltipMotion,
+  formatNaira,
+  formatNairaCompact,
+  nairaAxisFormatter,
+  useChartMotion,
+} from "@/components/charts/chartKit";
 
 const APPLE_FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif";
+
+const CHART_PERIODS = [
+  { value: "7D", label: "7D" },
+  { value: "30D", label: "30D" },
+  { value: "90D", label: "90D" },
+] as const;
+
+type ExportResponse = Awaited<ReturnType<typeof supabase.functions.invoke>>;
+
+/**
+ * The merged transaction feed (Paystack + local) is needed by the revenue card, the
+ * collections chart and the recent list. They share one in-flight request instead of
+ * firing three, and switching chart periods reuses it for half a minute.
+ * A full dashboard refresh clears it (see fetchDashboardData).
+ */
+const exportFeedCache = new Map<string, { at: number; request: Promise<ExportResponse> }>();
+
+function fetchExportFeed(orgId: string, dataSource: "local" | "paystack"): Promise<ExportResponse> {
+  const key = `${orgId}:${dataSource}`;
+  const cached = exportFeedCache.get(key);
+  if (cached && Date.now() - cached.at < 30_000) return cached.request;
+
+  const request = supabase.functions
+    .invoke("fetch-paystack-analytics", { body: { action: "export_transactions", orgId, dataSource } })
+    .then((response) => {
+      if (response.error) exportFeedCache.delete(key);
+      return response;
+    });
+  exportFeedCache.set(key, { at: Date.now(), request });
+  return request;
+}
 interface Organization {
   id: string;
   org_name: string;
@@ -37,10 +90,11 @@ interface Organization {
   logo_url?: string | null;
   kyc_verified?: boolean;
   kyc_submitted_at?: string | null;
-  paystack_secret_key?: string | null;
+  paystack_connected?: boolean | null;
   paystack_public_key?: string | null;
   recurra_handling_request?: boolean | null;
   recurra_keys_managed?: boolean | null;
+  uses_platform_key?: boolean | null;
 }
 interface SubscriptionPlan {
   id: string;
@@ -75,10 +129,10 @@ const DashboardHeader = ({
     state
   } = useSidebar();
   const isCollapsed = state === "collapsed";
-  return <header className="sticky top-0 z-10 flex h-14 w-full shrink-0 items-center gap-2 sm:gap-3 border-b border-border/30 bg-background/95 backdrop-blur-sm px-3 sm:px-4">
-    <SidebarTrigger className="opacity-60 hover:opacity-100 transition-opacity shrink-0" />
+  return <header className="sticky top-0 z-10 flex h-14 w-full shrink-0 items-center gap-2 sm:gap-3 border-b border-black/5 bg-[#f5f5f7]/80 backdrop-blur-xl backdrop-saturate-150 px-3 sm:px-4" style={{ fontFamily: APPLE_FONT }}>
+    <SidebarTrigger className="opacity-50 hover:opacity-100 transition-opacity shrink-0" />
     <div className="flex-1 flex items-center gap-2 sm:gap-3 min-w-0">
-      <h1 className="text-sm sm:text-base font-semibold text-foreground tracking-tight truncate">
+      <h1 className="text-[15px] font-semibold text-black tracking-[-0.01em] truncate">
         {isCollapsed ? orgName || "Dashboard" : "Dashboard"}
       </h1>
     </div>
@@ -187,7 +241,11 @@ const Dashboard = () => {
   // Remembered on this device until the user shows the figures again
   const [hideValues, setHideValues] = usePersistedFlag("recurra_hide_figures_org", false);
   const [kycApprovalNotification, setKycApprovalNotification] = useState<string | null>(null);
-  const CHART_COLORS = ['hsl(var(--chart-1))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))', 'hsl(var(--chart-4))', 'hsl(var(--chart-5))', 'hsl(221, 83%, 53%)', 'hsl(262, 83%, 58%)', 'hsl(330, 81%, 60%)'];
+  // Assigned by plan (entity), so a plan keeps its colour however the list is sorted
+  const CHART_COLORS: readonly string[] = CHART_PALETTE;
+  const [activePlanIndex, setActivePlanIndex] = useState<number | undefined>(undefined);
+  const chartMotion = useChartMotion();
+  const donutMotion = useChartMotion(150);
   const failedPaymentsPieData = [{
     name: 'Abandoned',
     value: stats.abandonedCheckouts,
@@ -252,17 +310,12 @@ const Dashboard = () => {
       startDate.setDate(now.getDate() - 90);
     }
 
-    const { data, error } = await supabase.functions.invoke("fetch-paystack-analytics", {
-      body: {
-        action: "export_transactions",
-        orgId: organization.id,
-        dataSource: getDashboardDataSource(),
-      },
-    });
+    const { data, error } = await fetchExportFeed(organization.id, getDashboardDataSource());
     if (error) return;
 
     const allTransactions = (Array.isArray((data as any)?.transactions) ? (data as any).transactions : [])
-      .map((t: any) => ({ amount: Number(t.amount) || 0, paid_at: t.paid_at || t.created_at }))
+      // Net of refunds, like the revenue card
+      .map((t: any) => ({ amount: (Number(t.amount) || 0) - (Number(t.refunded_amount) || 0), paid_at: t.paid_at || t.created_at }))
       .filter((t: any) => t.paid_at && new Date(t.paid_at) >= startDate);
 
     const grouped: Record<string, number> = {};
@@ -287,6 +340,8 @@ const Dashboard = () => {
     setTimeSeriesData(result);
   };
   const fetchDashboardData = async () => {
+    // A full refresh (first load, realtime change, after an action) always gets fresh figures
+    exportFeedCache.clear();
     try {
       const {
         data: { user }
@@ -352,7 +407,7 @@ const Dashboard = () => {
         return;
       }
 
-      const hasPaymentProvider = !!orgData.paystack_secret_key || !!orgData.recurra_keys_managed;
+      const hasPaymentProvider = !!orgData.paystack_connected || !!orgData.uses_platform_key;
       let hasPlans = false;
 
       const { count: planCount } = await supabase
@@ -503,57 +558,14 @@ const Dashboard = () => {
     dataSource: "local" | "paystack"
   ) => {
     try {
-      // Keep revenue card aligned with the same merged transaction feed used elsewhere.
-      // Run export_transactions and list_refunds in parallel so refunds are always deducted.
-      const [
-        { data: exportData, error: exportError },
-        { data: refundData, error: refundError },
-      ] = await Promise.all([
-        supabase.functions.invoke("fetch-paystack-analytics", {
-          body: { action: "export_transactions", orgId, dataSource },
-        }),
-        supabase.functions.invoke("fetch-paystack-analytics", {
-          body: { action: "list_refunds", orgId },
-        }),
-      ]);
-
-      const exportRows = !exportError && Array.isArray((exportData as any)?.transactions)
-        ? (exportData as any).transactions
-        : [];
-
-      // Gross revenue from all successful transactions
-      const grossExportRevenue = exportRows.reduce((sum: number, txn: any) => sum + (Number(txn.amount) || 0), 0);
-
-      // Total amount refunded (processed refunds only — don't deduct pending/failed ones twice)
-      const totalRefunded = !refundError && refundData?.summary
-        ? (refundData.summary.total as number) || 0
-        : 0;
-
-      // Net revenue = gross minus refunds
-      const exportTotalRevenue = Math.max(0, grossExportRevenue - totalRefunded);
-      const exportRevenueByPlanMap = exportRows.reduce((acc: Record<string, number>, txn: any) => {
-        const name = String(txn.plan_name || "Other");
-        acc[name] = (acc[name] || 0) + (Number(txn.amount) || 0);
-        return acc;
-      }, {});
-
-      // Deduct refunds from their respective plans
-      if (!refundError && refundData?.refunds) {
-        refundData.refunds.forEach((r: any) => {
-          if (!["failed", "declined"].includes(r.status)) {
-            // Find the exact transaction to guarantee plan name matches
-            const matchingTxn = exportRows.find((t: any) => t.reference === r.reference);
-            const name = String(matchingTxn?.plan_name || r.plan_name || "Other");
-            if (exportRevenueByPlanMap[name] !== undefined) {
-              exportRevenueByPlanMap[name] = Math.max(0, exportRevenueByPlanMap[name] - r.refund_amount);
-            }
-          }
-        });
-      }
-
-      const exportRevenueByPlan = Object.entries(exportRevenueByPlanMap).map(([name, value], index) => ({
-        name,
-        value,
+      // The backend works out revenue once (payments merged and de-duplicated, minus this
+      // org's own refunds) and every screen shows that same figure.
+      const { data: exportData, error: exportError } = await fetchExportFeed(orgId, dataSource);
+      const revenueSummary = !exportError ? (exportData as any)?.summary : null;
+      const exportTotalRevenue: number | null = revenueSummary ? Number(revenueSummary.net) || 0 : null;
+      const exportRevenueByPlan: RevenueByPlan[] = (revenueSummary?.byPlan || []).map((p: any, index: number) => ({
+        name: p.plan,
+        value: Number(p.net) || 0,
         color: CHART_COLORS[index % CHART_COLORS.length],
       }));
 
@@ -569,7 +581,7 @@ const Dashboard = () => {
 
         setFailedPaymentsData(failedData);
 
-        if (exportRevenueByPlan.length > 0) {
+        if (revenueSummary) {
           setRevenueByPlan(exportRevenueByPlan);
         } else {
           const paystackChartData = analyticsData.chartData || [];
@@ -583,17 +595,13 @@ const Dashboard = () => {
           }
         }
 
-        const revenueTrend = analyticsData.revenueTrend || [];
-        if (revenueTrend.length > 0) {
-          setTimeSeriesData(revenueTrend.map((item: any) => ({
-            date: item.month,
-            value: item.revenue
-          })));
-        }
+        // The collections chart is owned by fetchTimeSeriesData (daily, for the selected
+        // period). The monthly revenueTrend used to overwrite it here, so the chart showed
+        // 12 months while "7D" was selected.
 
         // Stats are now final — splash will close immediately after this
         setStats({
-          totalRevenue: exportTotalRevenue || analyticsData.totalRevenue || baseRevenue,
+          totalRevenue: exportTotalRevenue ?? analyticsData.totalRevenue ?? baseRevenue,
           recurringRevenue: analyticsData.recurringRevenue || 0,
           activeSubscribers: analyticsData.activeSubscribers || baseActiveSubs,
           totalSubscribers: baseTotalSubs,
@@ -617,13 +625,7 @@ const Dashboard = () => {
       fortyEightHoursAgo.setHours(fortyEightHoursAgo.getHours() - 48);
 
       // Use backend function (Paystack + local DB merged) so this is truly "live" per org
-      const { data, error } = await supabase.functions.invoke("fetch-paystack-analytics", {
-        body: {
-          action: "export_transactions",
-          orgId,
-          dataSource,
-        },
-      });
+      const { data, error } = await fetchExportFeed(orgId, dataSource);
 
       if (error) throw error;
 
@@ -697,7 +699,8 @@ const Dashboard = () => {
       } = await supabase.functions.invoke("fetch-paystack-analytics", {
         body: {
           orgId: organization.id,
-          action: "export_transactions"
+          action: "export_transactions",
+          dataSource: getDashboardDataSource()
         }
       });
       if (paystackError) {
@@ -717,6 +720,8 @@ const Dashboard = () => {
       const monthlyRevenue: {
         [key: string]: {
           month: string;
+          gross: number;
+          refunded: number;
           revenue: number;
           transactions: number;
         };
@@ -728,6 +733,8 @@ const Dashboard = () => {
         const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
         monthlyRevenue[key] = {
           month: `${monthNames[d.getMonth()]} ${d.getFullYear()}`,
+          gross: 0,
+          refunded: 0,
           revenue: 0,
           transactions: 0
         };
@@ -738,7 +745,10 @@ const Dashboard = () => {
         const txnDate = new Date(txn.paid_at || txn.created_at);
         const key = `${txnDate.getFullYear()}-${String(txnDate.getMonth() + 1).padStart(2, "0")}`;
         if (monthlyRevenue[key]) {
-          monthlyRevenue[key].revenue += Number(txn.amount);
+          const refunded = Number(txn.refunded_amount) || 0;
+          monthlyRevenue[key].gross += Number(txn.amount);
+          monthlyRevenue[key].refunded += refunded;
+          monthlyRevenue[key].revenue += Number(txn.amount) - refunded;
           monthlyRevenue[key].transactions += 1;
         }
       });
@@ -749,16 +759,22 @@ const Dashboard = () => {
       // Monthly Summary sheet
       const summaryData = Object.values(monthlyRevenue).map(m => ({
         Month: m.month,
-        "Total Revenue (₦)": m.revenue,
+        "Gross (₦)": m.gross,
+        "Refunded (₦)": m.refunded,
+        "Net Revenue (₦)": m.revenue,
         "Number of Transactions": m.transactions
       }));
 
       // Add totals row
+      const totalGross = Object.values(monthlyRevenue).reduce((sum, m) => sum + m.gross, 0);
+      const totalRefunded = Object.values(monthlyRevenue).reduce((sum, m) => sum + m.refunded, 0);
       const totalRevenue = Object.values(monthlyRevenue).reduce((sum, m) => sum + m.revenue, 0);
       const totalTransactions = Object.values(monthlyRevenue).reduce((sum, m) => sum + m.transactions, 0);
       summaryData.push({
         Month: "TOTAL",
-        "Total Revenue (₦)": totalRevenue,
+        "Gross (₦)": totalGross,
+        "Refunded (₦)": totalRefunded,
+        "Net Revenue (₦)": totalRevenue,
         "Number of Transactions": totalTransactions
       });
       const summarySheet = XLSX.utils.json_to_sheet(summaryData);
@@ -775,6 +791,7 @@ const Dashboard = () => {
           Type: txn.type || "Subscription",
           "Plan/Payment Name": txn.plan_name || "Unknown",
           "Amount (₦)": Number(txn.amount),
+          "Refunded (₦)": Number(txn.refunded_amount) || 0,
           Reference: txn.reference || "N/A",
           Status: txn.status || "success"
         };
@@ -815,113 +832,104 @@ const Dashboard = () => {
       </SidebarInset>
     );
   }
+
+  // Revenue by plan, largest first. Colours stay with each plan; beyond three,
+  // the rest fold into one neutral slice.
   const totalRevenueByPlan = revenueByPlan.reduce((sum, item) => sum + item.value, 0);
-  const COLORS = ['hsl(var(--chart-1))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))'];
-  const axisStyle = { fontSize: 11, fill: "rgba(0,0,0,0.28)", fontFamily: APPLE_FONT };
-  const tooltipStyle = {
-    backgroundColor: "white",
-    border: "none",
-    borderRadius: 10,
-    fontSize: 12,
-    boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
-    fontFamily: APPLE_FONT,
-    padding: "6px 12px",
-  };
+  const plansByRevenue = [...revenueByPlan].sort((a, b) => b.value - a.value);
+  const otherPlans = plansByRevenue.slice(3);
+  const donutData: RevenueByPlan[] =
+    otherPlans.length > 0
+      ? [
+          ...plansByRevenue.slice(0, 3),
+          { name: `${otherPlans.length} more`, value: otherPlans.reduce((sum, item) => sum + item.value, 0), color: CHART_OTHER },
+        ]
+      : plansByRevenue;
+  const activePlan = activePlanIndex !== undefined ? donutData[activePlanIndex] : undefined;
+
+  const collectionsMax = timeSeriesData.reduce((max, point) => Math.max(max, point.value), 0);
+  const hasCollections = timeSeriesData.some((point) => point.value > 0);
+  const periodDays = chartPeriod.replace("D", "");
+
+  const money = hideValues ? () => "₦•••" : formatNaira;
+  const moneyCompact = hideValues ? () => "₦•••" : formatNairaCompact;
+
+  const panel = "bg-white dark:bg-[#1c1c1e] rounded-[16px] shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)]";
+  const pressablePanel =
+    "group cursor-pointer outline-none transition-[box-shadow,transform] duration-300 ease-apple hover:-translate-y-0.5 hover:shadow-[0_10px_28px_-8px_rgba(0,0,0,0.14),0_0_0_0.5px_rgba(0,0,0,0.06)] active:translate-y-0 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-accent/40 motion-reduce:hover:translate-y-0";
+  const kpiValue = "text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] leading-none tabular-nums mb-1.5 truncate";
+  const kpiLabel = "text-[11px] font-medium text-black/45 dark:text-white/40 uppercase tracking-[0.05em] mb-1 truncate";
+  const ghostPill =
+    "flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-[12px] font-medium text-black/45 dark:text-white/40 hover:text-black/70 hover:bg-black/5 dark:hover:bg-white/6 transition-colors active:scale-95";
+
+  /** Card that behaves as a button for mouse, touch and keyboard */
+  const pressable = (onActivate: () => void) => ({
+    role: "button" as const,
+    tabIndex: 0,
+    // Dialogs opened from inside a card are portaled elsewhere in the DOM but still
+    // bubble through React; only react to clicks that really happened in the card.
+    onClick: (e: React.MouseEvent) => {
+      if (!(e.currentTarget as Node).contains(e.target as Node)) return;
+      onActivate();
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onActivate();
+      }
+    },
+  });
 
   return (
     <SidebarInset className="flex-1">
       <DashboardHeader orgName={organization?.org_name} orgId={organization?.id} />
       <main className="flex-1 overflow-auto" style={{ fontFamily: APPLE_FONT }}>
-        <div
-          className="min-h-screen bg-[#f5f5f7] dark:bg-[#000]"
-          style={{ fontFamily: APPLE_FONT }}
-        >
-          <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
+        <div className="min-h-screen bg-[#f5f5f7] dark:bg-[#000]">
+          <div className="content-reveal max-w-[1100px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 space-y-7">
 
-            {/* ── Page Header ─────────────────────────────────── */}
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-black dark:text-white">
-                  {organization?.org_name}
-                </h1>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-black/40 dark:text-white/40 hover:text-black/60 hover:bg-black/5 dark:hover:bg-white/6 transition-all"
-                  onClick={() => toast.info("Guided tour coming soon!")}
-                >
-                  <PlayCircle className="w-3.5 h-3.5" /> Tour
-                </button>
-                <button
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-black/40 dark:text-white/40 hover:text-black/60 hover:bg-black/5 dark:hover:bg-white/6 transition-all"
-                  onClick={() => toast.info("No new updates")}
-                >
-                  <Sparkles className="w-3.5 h-3.5" /> What's New
-                </button>
-                <div className="w-px h-4 bg-black/10 dark:bg-white/10" />
-                <button
-                  onClick={() => setHideValues(!hideValues)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black dark:bg-white text-white dark:text-black text-[12px] font-medium transition-all hover:opacity-75 active:scale-95"
-                >
-                  {hideValues ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                  {hideValues ? "Show" : "Hide"}
-                </button>
-              </div>
-            </div>
+            {/* ── Brand hero: organisation and headline revenue ── */}
+            <OverviewHero
+              orgName={organization?.org_name}
+              revenue={stats.totalRevenue}
+              hideValues={hideValues}
+              onToggleHide={() => setHideValues(!hideValues)}
+              onExport={handleExportRevenue}
+              exporting={exportingRevenue}
+              onTour={() => toast.info("Guided tour coming soon!")}
+              onWhatsNew={() => toast.info("No new updates")}
+            />
 
             {/* ── KPI Cards ───────────────────────────────────── */}
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/35 dark:text-white/35 px-1 mb-2">At a Glance</p>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-
-                {/* Revenue */}
-                <div className="bg-white dark:bg-[#1c1c1e] rounded-[16px] px-5 py-4 shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] transition-all duration-200">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="w-7 h-7 rounded-[8px] bg-black/5 dark:bg-white/8 flex items-center justify-center">
-                      <Wallet className="w-3.5 h-3.5 text-black/40 dark:text-white/40" />
-                    </div>
-                    <button
-                      onClick={handleExportRevenue}
-                      disabled={exportingRevenue}
-                      className="flex items-center gap-1 text-[11px] text-black/30 dark:text-white/30 hover:text-black/50 transition-colors disabled:opacity-40"
-                    >
-                      {exportingRevenue ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                    </button>
-                  </div>
-                  <p className="text-[22px] font-semibold tracking-[-0.02em] leading-none text-black dark:text-white tabular-nums mb-1.5">
-                    {hideValues ? "₦•••" : `₦${stats.totalRevenue > 0 ? stats.totalRevenue.toLocaleString() : "0"}`}
-                  </p>
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] mb-1">Revenue</p>
-                  <p className="text-[11px] text-black/25 dark:text-white/25 flex items-center gap-1">
-                    <span className="relative flex h-1.5 w-1.5">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-                      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
-                    </span>
-                    Live
-                  </p>
-                </div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/40 dark:text-white/35 px-1 mb-2">At a Glance</p>
+              <div className="stagger-rows grid grid-cols-2 lg:grid-cols-3 gap-3">
 
                 {/* Active Subscribers */}
-                <div className="bg-white dark:bg-[#1c1c1e] rounded-[16px] px-5 py-4 shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] group cursor-pointer transition-all duration-200 hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)] hover:-translate-y-px" onClick={() => navigate("/dashboard/subscribers")}>
+                <div className={cn(panel, pressablePanel, "px-4 sm:px-5 py-4 min-w-0")} {...pressable(() => navigate("/dashboard/subscribers"))}>
                   <div className="flex items-center justify-between mb-3">
-                    <div className="w-7 h-7 rounded-[8px] bg-black/5 dark:bg-white/8 flex items-center justify-center">
-                      <Users className="w-3.5 h-3.5 text-black/40 dark:text-white/40" />
+                    <div className="w-7 h-7 rounded-[8px] bg-accent/10 flex items-center justify-center">
+                      <Users className="w-3.5 h-3.5 text-accent" />
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-black/20 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <ChevronRight className="w-3.5 h-3.5 text-black/25 opacity-0 -translate-x-1 transition-[opacity,transform] duration-200 ease-apple group-hover:opacity-100 group-hover:translate-x-0" />
                   </div>
-                  <p className="text-[22px] font-semibold tracking-[-0.02em] leading-none text-black dark:text-white tabular-nums mb-1.5">
-                    {hideValues ? "•••" : stats.activeSubscribers.toLocaleString()}
+                  <p className={cn(kpiValue, "text-black dark:text-white")}>
+                    {hideValues ? "•••" : <AnimatedNumber value={stats.activeSubscribers} />}
                   </p>
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] mb-1">Active Subscriptions</p>
-                  <div className="flex items-center gap-1 text-[11px] text-black/25 dark:text-white/25">
-                    <span>of {hideValues ? "•••" : stats.totalSubscribers.toLocaleString()} total</span>
+                  <p className={kpiLabel}>Active Subscriptions</p>
+                  <div className="flex items-center gap-1 text-[11px] text-black/35 dark:text-white/25">
+                    <span className="truncate">of {hideValues ? "•••" : stats.totalSubscribers.toLocaleString()} total</span>
                     <Dialog open={editTotalDialog} onOpenChange={setEditTotalDialog}>
                       <DialogTrigger asChild>
-                        <button onClick={(e) => e.stopPropagation()} className="ml-0.5 hover:text-black/50 transition-colors">
+                        <button
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label="Edit total subscribers"
+                          className="ml-0.5 shrink-0 rounded p-0.5 transition-colors hover:text-black/60"
+                        >
                           <Edit2 className="w-2.5 h-2.5" />
                         </button>
                       </DialogTrigger>
-                      <DialogContent className="sm:max-w-[350px]">
+                      <DialogContent className="sm:max-w-[350px]" onClick={(e) => e.stopPropagation()}>
                         <DialogHeader><DialogTitle>Edit Total Subscribers</DialogTitle></DialogHeader>
                         <div className="space-y-4 pt-4">
                           <div className="space-y-2">
@@ -936,48 +944,54 @@ const Dashboard = () => {
                 </div>
 
                 {/* Payment Issues */}
-                <div className="bg-white dark:bg-[#1c1c1e] rounded-[16px] px-5 py-4 shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] group cursor-pointer transition-all duration-200 hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)] hover:-translate-y-px" onClick={() => navigate("/dashboard/failed-payments")}>
+                <div className={cn(panel, pressablePanel, "px-4 sm:px-5 py-4 min-w-0")} {...pressable(() => navigate("/dashboard/failed-payments"))}>
                   <div className="flex items-center justify-between mb-3">
                     <div className={`w-7 h-7 rounded-[8px] flex items-center justify-center ${stats.totalFailedPayments > 0 ? "bg-red-50 dark:bg-red-500/12" : "bg-black/5 dark:bg-white/8"}`}>
-                      <AlertTriangle className={`w-3.5 h-3.5 ${stats.totalFailedPayments > 0 ? "text-red-400" : "text-black/30 dark:text-white/30"}`} />
+                      <AlertTriangle className={`w-3.5 h-3.5 ${stats.totalFailedPayments > 0 ? "text-red-500" : "text-black/35 dark:text-white/30"}`} />
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-black/20 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <ChevronRight className="w-3.5 h-3.5 text-black/25 opacity-0 -translate-x-1 transition-[opacity,transform] duration-200 ease-apple group-hover:opacity-100 group-hover:translate-x-0" />
                   </div>
-                  <p className={`text-[22px] font-semibold tracking-[-0.02em] leading-none tabular-nums mb-1.5 ${stats.totalFailedPayments > 0 ? "text-red-500" : "text-black dark:text-white"}`}>
-                    {hideValues ? "•••" : stats.totalFailedPayments}
+                  <p className={cn(kpiValue, stats.totalFailedPayments > 0 ? "text-red-500" : "text-black dark:text-white")}>
+                    {hideValues ? "•••" : <AnimatedNumber value={stats.totalFailedPayments} />}
                   </p>
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] mb-1">Payment Issues</p>
-                  <div className="space-y-0.5 divide-y divide-black/4 dark:divide-white/4">
+                  <p className={kpiLabel}>Payment Issues</p>
+                  <div className="divide-y divide-black/[0.05] dark:divide-white/5">
                     <div className="flex items-center justify-between py-1">
-                      <span className="text-[10px] text-black/30 dark:text-white/30">Abandoned</span>
-                      <span className={`text-[10px] font-semibold tabular-nums ${stats.abandonedCheckouts > 0 ? "text-amber-500" : "text-black/25"}`}>{hideValues ? "••" : stats.abandonedCheckouts}</span>
+                      <span className="text-[10px] text-black/40 dark:text-white/30">Abandoned</span>
+                      <span className={`text-[10px] font-semibold tabular-nums ${stats.abandonedCheckouts > 0 ? "text-amber-600" : "text-black/30"}`}>{hideValues ? "••" : stats.abandonedCheckouts}</span>
                     </div>
                     <div className="flex items-center justify-between py-1">
-                      <span className="text-[10px] text-black/30 dark:text-white/30">Failed</span>
-                      <span className={`text-[10px] font-semibold tabular-nums ${stats.failedPayments > 0 ? "text-red-500" : "text-black/25"}`}>{hideValues ? "••" : stats.failedPayments}</span>
+                      <span className="text-[10px] text-black/40 dark:text-white/30">Failed</span>
+                      <span className={`text-[10px] font-semibold tabular-nums ${stats.failedPayments > 0 ? "text-red-500" : "text-black/30"}`}>{hideValues ? "••" : stats.failedPayments}</span>
                     </div>
                   </div>
                 </div>
 
-                {/* File a Refund */}
-                <div
-                  className="bg-white dark:bg-[#1c1c1e] rounded-[16px] px-5 py-4 shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] group cursor-pointer transition-all duration-200 hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)] hover:-translate-y-px"
-                  style={{ fontFamily: APPLE_FONT }}
-                  onClick={() => setShowRefundDialog(true)}
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="w-7 h-7 rounded-[8px] bg-blue-50 dark:bg-blue-500/12 flex items-center justify-center">
-                      <RotateCcw className="w-3.5 h-3.5 text-blue-400" />
+                {/* File a Refund: a slim row on phones, a card beside the others from lg */}
+                <div className={cn(panel, pressablePanel, "col-span-2 lg:col-span-1 px-4 sm:px-5 py-3.5 lg:py-4 min-w-0")} {...pressable(() => setShowRefundDialog(true))}>
+                  <div className="flex items-center gap-3 lg:hidden">
+                    <div className="w-8 h-8 shrink-0 rounded-[9px] bg-accent/10 flex items-center justify-center">
+                      <RotateCcw className="w-4 h-4 text-accent" />
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-black/20 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-semibold tracking-[-0.01em] text-black dark:text-white">File a refund</p>
+                      <p className="text-[11px] text-black/40 dark:text-white/35 truncate">Return a payment to a customer</p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 shrink-0 text-black/25 dark:text-white/25" />
                   </div>
-                  <p className="text-[22px] font-semibold tracking-[-0.02em] leading-none text-black dark:text-white tabular-nums mb-1.5">
-                    Refunds
-                  </p>
-                  <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] mb-1">File a Refund</p>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-black/25 dark:text-white/25">Tap to request</span>
-                    <span className="text-blue-300 text-[10px] font-medium opacity-0 group-hover:opacity-100 transition-opacity">Open →</span>
+                  <div className="hidden lg:block">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="w-7 h-7 rounded-[8px] bg-accent/10 flex items-center justify-center">
+                        <RotateCcw className="w-3.5 h-3.5 text-accent" />
+                      </div>
+                      <ChevronRight className="w-3.5 h-3.5 text-black/25 opacity-0 -translate-x-1 transition-[opacity,transform] duration-200 ease-apple group-hover:opacity-100 group-hover:translate-x-0" />
+                    </div>
+                    <p className={cn(kpiValue, "text-black dark:text-white")}>Refunds</p>
+                    <p className={kpiLabel}>File a Refund</p>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-black/35 dark:text-white/25">Return a payment</span>
+                      <span className="text-accent text-[10px] font-medium opacity-0 transition-opacity duration-200 group-hover:opacity-100">Open →</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -987,149 +1001,187 @@ const Dashboard = () => {
             <div className="grid gap-3 grid-cols-1 lg:grid-cols-3">
 
               {/* Collections Over Time */}
-              <div className="lg:col-span-2 bg-white dark:bg-[#1c1c1e] rounded-[16px] shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] overflow-hidden">
-                <div className="px-5 pt-4 pb-2 flex items-center justify-between">
-                  <div>
+              <div className={cn(panel, "lg:col-span-2 overflow-hidden flex flex-col")}>
+                <div className="px-4 sm:px-5 pt-4 pb-2 flex items-start sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p className="text-[13px] font-semibold text-black dark:text-white">Collections Over Time</p>
-                    <p className="text-[11px] text-black/35 dark:text-white/35 mt-0.5">Revenue collected per day</p>
+                    <p className="text-[11px] text-black/40 dark:text-white/35 mt-0.5">Revenue collected per day</p>
                   </div>
-                  <div className="flex items-center bg-black/5 dark:bg-white/6 rounded-full p-0.5 gap-0.5">
-                    {(["7D", "30D", "90D"] as const).map(period => (
-                      <button
-                        key={period}
-                        onClick={() => setChartPeriod(period)}
-                        className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all duration-200 ${
-                          chartPeriod === period
-                            ? "bg-white dark:bg-white/12 text-black dark:text-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
-                            : "text-black/40 dark:text-white/40 hover:text-black/60"
-                        }`}
-                      >
-                        {period}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl<typeof chartPeriod> label="Chart period" value={chartPeriod} onChange={setChartPeriod} options={CHART_PERIODS} />
                 </div>
-                <div className="px-2 pb-3">
-                  <div className="h-44">
-                    {timeSeriesData.length > 0 ? (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={timeSeriesData} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.04)" vertical={false} />
-                          <XAxis dataKey="date" axisLine={false} tickLine={false} tick={axisStyle} interval="preserveStartEnd" dy={6} />
-                          <YAxis axisLine={false} tickLine={false} tick={axisStyle} width={48} tickFormatter={v => v > 0 ? `₦${(v / 1000).toFixed(0)}K` : "₦0"} />
-                          <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [`₦${v.toLocaleString()}`, "Revenue"]} cursor={{ stroke: "rgba(0,0,0,0.05)", strokeWidth: 1 }} />
-                          <Line type="monotone" dataKey="value" stroke="rgba(0,0,0,0.5)" strokeWidth={1.5} dot={false} activeDot={{ r: 3, strokeWidth: 0, fill: "rgba(0,0,0,0.6)" }} />
-                        </LineChart>
+                <div className="flex flex-1 flex-col px-2 pb-3">
+                  {/* Fills the card when the plan card beside it is taller; the chart is
+                      absolutely placed so its own height never feeds back into the row's. */}
+                  <div className="relative h-44 sm:h-48 lg:h-auto lg:min-h-48 lg:flex-1">
+                    {hasCollections ? (
+                      <ResponsiveContainer width="100%" height="100%" className="absolute inset-0">
+                        <AreaChart data={timeSeriesData} margin={{ top: 10, right: 14, left: 0, bottom: 0 }}>
+                          <defs>
+                            <AreaGradient id="collectionsWash" color={CHART_PRIMARY} />
+                          </defs>
+                          <CartesianGrid {...chartGridProps} />
+                          <XAxis dataKey="date" {...chartAxisProps} interval="preserveStartEnd" minTickGap={24} dy={6} />
+                          <YAxis
+                            {...chartAxisProps}
+                            width={54}
+                            allowDecimals={false}
+                            tickFormatter={hideValues ? () => "•••" : nairaAxisFormatter(collectionsMax)}
+                          />
+                          <Tooltip {...chartTooltipMotion} cursor={chartCursorLine} content={<ChartTooltip valueFormatter={money} />} />
+                          <Area
+                            type="monotone"
+                            dataKey="value"
+                            name="Collected"
+                            stroke={CHART_PRIMARY}
+                            strokeWidth={2}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            fill="url(#collectionsWash)"
+                            dot={false}
+                            activeDot={chartActiveDot(CHART_PRIMARY)}
+                            {...chartMotion}
+                          />
+                        </AreaChart>
                       </ResponsiveContainer>
                     ) : (
-                      <div className="flex items-center justify-center h-full text-[12px] text-black/25 dark:text-white/25">
-                        No transaction data for this period
-                      </div>
+                      <ChartEmpty message={`No collections in the last ${periodDays} days`} />
                     )}
                   </div>
                 </div>
               </div>
 
               {/* Revenue by Plan */}
-              <div
-                className="bg-white dark:bg-[#1c1c1e] rounded-[16px] shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] overflow-hidden cursor-pointer group transition-all duration-200 hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)]"
-                onClick={() => setShowRevenueDetailsDialog(true)}
-              >
-                <div className="px-5 pt-4 pb-2 flex items-center justify-between">
+              <div className={cn(panel, pressablePanel, "overflow-hidden")} {...pressable(() => setShowRevenueDetailsDialog(true))}>
+                <div className="px-4 sm:px-5 pt-4 pb-2 flex items-center justify-between">
                   <p className="text-[13px] font-semibold text-black dark:text-white">Revenue by Plan</p>
-                  <ChevronRight className="w-3.5 h-3.5 text-black/20 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <ChevronRight className="w-3.5 h-3.5 text-black/25 opacity-0 -translate-x-1 transition-[opacity,transform] duration-200 ease-apple group-hover:opacity-100 group-hover:translate-x-0" />
                 </div>
-                <div className="px-5 pb-4">
-                  {(() => {
-                    const topPlans = [...revenueByPlan].sort((a, b) => b.value - a.value).slice(0, 3);
-                    const othersValue = revenueByPlan.sort((a, b) => b.value - a.value).slice(3).reduce((s, i) => s + i.value, 0);
-                    const display = othersValue > 0
-                      ? [...topPlans, { name: `+${revenueByPlan.length - 3} more`, value: othersValue, color: CHART_COLORS[topPlans.length % CHART_COLORS.length] }]
-                      : topPlans;
-
-                    return (
+                <div className="px-4 sm:px-5 pb-4">
+                  <div className="relative h-36 w-36 mx-auto mb-3">
+                    {donutData.length > 0 ? (
                       <>
-                        <div className="relative h-32 w-32 mx-auto mb-4">
-                          {display.length > 0 ? (
-                            <>
-                              <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                  <Pie data={display} cx="50%" cy="50%" innerRadius={28} outerRadius={48} paddingAngle={2} dataKey="value">
-                                    {display.map((entry, i) => (
-                                      <Cell key={i} fill={entry.color || CHART_COLORS[i % CHART_COLORS.length]} />
-                                    ))}
-                                  </Pie>
-                                </PieChart>
-                              </ResponsiveContainer>
-                              <div className="absolute inset-0 flex items-center justify-center">
-                                <span className="text-[11px] font-semibold text-black dark:text-white">
-                                  ₦{totalRevenueByPlan >= 1_000_000 ? `${(totalRevenueByPlan / 1_000_000).toFixed(1)}M` : `${(totalRevenueByPlan / 1000).toFixed(0)}K`}
-                                </span>
-                              </div>
-                            </>
-                          ) : (
-                            <div className="flex items-center justify-center h-full text-[12px] text-black/25">No data</div>
-                          )}
-                        </div>
-                        <div className="space-y-2">
-                          {display.map((item, i) => (
-                            <div key={i} className="flex items-center justify-between">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <div className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: item.color || CHART_COLORS[i % CHART_COLORS.length] }} />
-                                <span className="text-[11px] text-black/50 dark:text-white/50 truncate">{item.name}</span>
-                              </div>
-                              <span className="text-[11px] font-medium text-black dark:text-white tabular-nums">₦{item.value.toLocaleString()}</span>
-                            </div>
-                          ))}
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={donutData}
+                              dataKey="value"
+                              nameKey="name"
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={46}
+                              outerRadius={64}
+                              startAngle={90}
+                              endAngle={-270}
+                              stroke="#fff"
+                              strokeWidth={2}
+                              cornerRadius={3}
+                              activeIndex={activePlanIndex}
+                              activeShape={DonutActiveShape}
+                              onMouseEnter={(_, index) => setActivePlanIndex(index)}
+                              onMouseLeave={() => setActivePlanIndex(undefined)}
+                              {...donutMotion}
+                            >
+                              {donutData.map((entry, i) => (
+                                <Cell
+                                  key={entry.name}
+                                  fill={entry.color}
+                                  fillOpacity={activePlanIndex === undefined || activePlanIndex === i ? 1 : 0.3}
+                                  style={{ transition: "fill-opacity 200ms var(--ease-out)", outline: "none" }}
+                                />
+                              ))}
+                            </Pie>
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                          <span className="text-[15px] font-semibold tracking-[-0.02em] text-black dark:text-white tabular-nums">
+                            {hideValues ? "₦•••" : <AnimatedNumber value={activePlan ? activePlan.value : totalRevenueByPlan} format={formatNairaCompact} duration={500} />}
+                          </span>
+                          <span className="max-w-[76px] truncate text-[10px] text-black/40 dark:text-white/40">{activePlan ? activePlan.name : "Total"}</span>
                         </div>
                       </>
-                    );
-                  })()}
+                    ) : (
+                      <ChartEmpty message="No revenue yet" />
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    {donutData.map((item, i) => (
+                      <div
+                        key={item.name}
+                        onMouseEnter={() => setActivePlanIndex(i)}
+                        onMouseLeave={() => setActivePlanIndex(undefined)}
+                        className={cn(
+                          "-mx-2 flex items-center justify-between gap-3 rounded-[8px] px-2 py-1.5 transition-[background-color,opacity] duration-200 ease-apple",
+                          activePlanIndex !== undefined && activePlanIndex !== i && "opacity-45",
+                          activePlanIndex === i && "bg-black/[0.035]",
+                        )}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
+                          <span className="text-[11px] text-black/60 dark:text-white/50 truncate">{item.name}</span>
+                        </div>
+                        <span className="text-[11px] font-medium text-black dark:text-white tabular-nums">{money(item.value)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              {/* Revenue Details Dialog - unchanged structure */}
+              {/* Revenue Details Dialog */}
               <Dialog open={showRevenueDetailsDialog} onOpenChange={setShowRevenueDetailsDialog}>
-                <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto">
+                <DialogContent className="sm:max-w-[600px] max-h-[85dvh] overflow-y-auto">
                   <DialogHeader><DialogTitle>Revenue by Plan — Detailed Breakdown</DialogTitle></DialogHeader>
                   <div className="space-y-6 pt-4">
-                    <div className="flex items-center justify-between p-4 bg-black/3 dark:bg-white/4 rounded-xl">
-                      <span className="text-[13px] text-black/50 dark:text-white/50">Total Revenue</span>
-                      <span className="text-[22px] font-semibold text-black dark:text-white tabular-nums">₦{totalRevenueByPlan.toLocaleString()}</span>
+                    <div className="flex items-center justify-between p-4 bg-black/[0.03] dark:bg-white/4 rounded-xl">
+                      <span className="text-[13px] text-black/55 dark:text-white/50">Total Revenue</span>
+                      <span className="text-[22px] font-semibold tracking-[-0.02em] text-black dark:text-white tabular-nums">{money(totalRevenueByPlan)}</span>
                     </div>
                     <div className="h-56 w-full">
-                      {revenueByPlan.length > 0 ? (
+                      {plansByRevenue.length > 0 ? (
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
-                            <Pie data={revenueByPlan} cx="50%" cy="50%" innerRadius={55} outerRadius={90} paddingAngle={2} dataKey="value">
-                              {revenueByPlan.map((entry, i) => <Cell key={i} fill={entry.color || CHART_COLORS[i % CHART_COLORS.length]} />)}
+                            <Pie
+                              data={plansByRevenue}
+                              dataKey="value"
+                              nameKey="name"
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={62}
+                              outerRadius={92}
+                              startAngle={90}
+                              endAngle={-270}
+                              stroke="#fff"
+                              strokeWidth={2}
+                              cornerRadius={4}
+                              {...donutMotion}
+                            >
+                              {plansByRevenue.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
                             </Pie>
-                            <Tooltip formatter={(v: number) => [`₦${v.toLocaleString()}`, "Revenue"]} contentStyle={tooltipStyle} />
+                            <Tooltip {...chartTooltipMotion} content={<ChartTooltip valueFormatter={money} showSeriesName />} />
                           </PieChart>
                         </ResponsiveContainer>
                       ) : (
-                        <div className="flex items-center justify-center h-full text-black/25">No revenue data</div>
+                        <ChartEmpty message="No revenue data" />
                       )}
                     </div>
                     <table className="w-full">
                       <thead>
                         <tr className="border-b border-black/5 dark:border-white/5">
-                          <th className="text-left py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-black/35 dark:text-white/35">Plan</th>
-                          <th className="text-right py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-black/35 dark:text-white/35">Revenue</th>
-                          <th className="text-right py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-black/35 dark:text-white/35">Share</th>
+                          <th className="text-left py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-black/40 dark:text-white/35">Plan</th>
+                          <th className="text-right py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-black/40 dark:text-white/35">Revenue</th>
+                          <th className="text-right py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-black/40 dark:text-white/35">Share</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-black/4 dark:divide-white/4">
-                        {revenueByPlan.map((item, i) => (
-                          <tr key={i}>
+                      <tbody className="divide-y divide-black/[0.05] dark:divide-white/4">
+                        {plansByRevenue.map((item) => (
+                          <tr key={item.name}>
                             <td className="py-2.5 px-3 text-[13px] text-black dark:text-white">
                               <div className="flex items-center gap-2">
-                                <div className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: item.color || CHART_COLORS[i % CHART_COLORS.length] }} />
+                                <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
                                 <span>{item.name}</span>
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-right text-[13px] font-medium tabular-nums text-black dark:text-white">₦{item.value.toLocaleString()}</td>
-                            <td className="py-2.5 px-3 text-right text-[12px] text-black/40 dark:text-white/40">{totalRevenueByPlan > 0 ? (item.value / totalRevenueByPlan * 100).toFixed(1) : 0}%</td>
+                            <td className="py-2.5 px-3 text-right text-[13px] font-medium tabular-nums text-black dark:text-white">{money(item.value)}</td>
+                            <td className="py-2.5 px-3 text-right text-[12px] text-black/45 dark:text-white/40 tabular-nums">{totalRevenueByPlan > 0 ? (item.value / totalRevenueByPlan * 100).toFixed(1) : 0}%</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1142,70 +1194,68 @@ const Dashboard = () => {
             {/* ── Recent Transactions ─────────────────────────── */}
             <div>
               <div className="flex items-center justify-between px-1 mb-2">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/35 dark:text-white/35">Recent Transactions</p>
-                <div className="flex items-center gap-2">
-                  <p className="text-[11px] text-black/25 dark:text-white/25">Last 48 hours</p>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/40 dark:text-white/35">Recent Transactions</p>
+                <div className="flex items-center gap-3">
+                  <p className="text-[11px] text-black/35 dark:text-white/25">Last 48 hours</p>
                   <button
                     onClick={() => setShowTransactionFilterDialog(true)}
-                    className="flex items-center gap-1 text-[11px] font-medium text-black/40 hover:text-black/60 dark:text-white/40 dark:hover:text-white/60 transition-colors"
+                    className="flex items-center gap-1 text-[11px] font-medium text-black/50 hover:text-black/75 dark:text-white/40 dark:hover:text-white/60 transition-colors"
                   >
                     <Filter className="w-3 h-3" /> Filter
                   </button>
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-[#1c1c1e] rounded-[16px] shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)] overflow-hidden">
-                {/* Mobile cards */}
-                <div className="sm:hidden divide-y divide-black/4 dark:divide-white/4">
-                  {recentTransactions.length > 0 ? recentTransactions.map(txn => (
-                    <div key={txn.id} className="px-4 py-3">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[13px] font-medium text-black dark:text-white truncate max-w-[55%]">{txn.payer_name}</span>
-                        <span className="text-[13px] font-semibold text-black dark:text-white tabular-nums">₦{txn.amount.toLocaleString()}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] text-black/35 dark:text-white/35 truncate">{txn.plan_name}</span>
-                        <span className={`text-[10px] font-medium ${txn.status === "success" ? "text-black/40 dark:text-white/40" : "text-red-500"}`}>
-                          {txn.status === "success" ? "Success" : "Failed"}
-                        </span>
-                      </div>
+              <div className={cn(panel, "overflow-hidden")}>
+                {recentTransactions.length === 0 ? (
+                  <div className="py-12">
+                    <ChartEmpty message="No transactions in the last 48 hours" />
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile list */}
+                    <div className="stagger-rows sm:hidden divide-y divide-black/[0.05] dark:divide-white/4">
+                      {recentTransactions.map(txn => (
+                        <div key={txn.id} className="px-4 py-3">
+                          <div className="flex items-center justify-between gap-3 mb-1">
+                            <span className="text-[13px] font-medium text-black dark:text-white truncate">{txn.payer_name}</span>
+                            <span className="shrink-0 text-[13px] font-semibold text-black dark:text-white tabular-nums">{money(txn.amount)}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-[11px] text-black/40 dark:text-white/35 truncate">{txn.plan_name}</span>
+                            <TransactionStatus status={txn.status} />
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  )) : (
-                    <div className="py-10 text-center text-[12px] text-black/25">No recent transactions</div>
-                  )}
-                </div>
 
-                {/* Desktop table */}
-                <div className="hidden sm:block overflow-x-auto">
-                  <table className="w-full min-w-[580px]">
-                    <thead>
-                      <tr className="border-b border-black/5 dark:border-white/5">
-                        {["Ref", "Payer", "Plan", "Amount", "Type", "Status", "Date"].map(h => (
-                          <th key={h} className="text-left py-3 px-4 text-[10px] font-semibold uppercase tracking-[0.07em] text-black/30 dark:text-white/30">{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-black/4 dark:divide-white/4">
-                      {recentTransactions.length > 0 ? recentTransactions.map(txn => (
-                        <tr key={txn.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02] transition-colors">
-                          <td className="py-3 px-4 text-[12px] text-black/40 dark:text-white/40">{txn.reference}</td>
-                          <td className="py-3 px-4 text-[13px] text-black dark:text-white">{txn.payer_name}</td>
-                          <td className="py-3 px-4 text-[12px] text-black/50 dark:text-white/50 max-w-[160px] truncate">{txn.plan_name}</td>
-                          <td className="py-3 px-4 text-[13px] font-semibold text-black dark:text-white tabular-nums">₦{txn.amount.toLocaleString()}</td>
-                          <td className="py-3 px-4 text-[11px] text-black/40 dark:text-white/40">{txn.type === "subscription" ? "Sub" : "One-Time"}</td>
-                          <td className="py-3 px-4">
-                            <span className={`text-[11px] font-medium ${txn.status === "success" ? "text-black/40 dark:text-white/40" : "text-red-500"}`}>
-                              {txn.status === "success" ? "Success" : "Failed"}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-[12px] text-black/35 dark:text-white/35">{new Date(txn.paid_at).toLocaleDateString()}</td>
-                        </tr>
-                      )) : (
-                        <tr><td colSpan={7} className="py-10 text-center text-[12px] text-black/25">No recent transactions</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                    {/* Desktop table */}
+                    <div className="hidden sm:block overflow-x-auto">
+                      <table className="w-full min-w-[580px]">
+                        <thead>
+                          <tr className="border-b border-black/5 dark:border-white/5">
+                            {["Ref", "Payer", "Plan", "Amount", "Type", "Status", "Date"].map(h => (
+                              <th key={h} className="text-left py-3 px-4 text-[10px] font-semibold uppercase tracking-[0.07em] text-black/40 dark:text-white/30">{h}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="stagger-rows divide-y divide-black/[0.05] dark:divide-white/4">
+                          {recentTransactions.map(txn => (
+                            <tr key={txn.id} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors">
+                              <td className="py-3 px-4 text-[12px] font-mono text-black/45 dark:text-white/40">{txn.reference}</td>
+                              <td className="py-3 px-4 text-[13px] text-black dark:text-white">{txn.payer_name}</td>
+                              <td className="py-3 px-4 text-[12px] text-black/55 dark:text-white/50 max-w-[160px] truncate">{txn.plan_name}</td>
+                              <td className="py-3 px-4 text-[13px] font-semibold text-black dark:text-white tabular-nums">{money(txn.amount)}</td>
+                              <td className="py-3 px-4 text-[11px] text-black/45 dark:text-white/40">{txn.type === "subscription" ? "Sub" : "One-Time"}</td>
+                              <td className="py-3 px-4"><TransactionStatus status={txn.status} /></td>
+                              <td className="py-3 px-4 text-[12px] text-black/40 dark:text-white/35 tabular-nums">{new Date(txn.paid_at).toLocaleDateString()}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1224,4 +1274,16 @@ const Dashboard = () => {
     </SidebarInset>
   );
 };
+
+/** Status with a dot, so it never relies on colour alone */
+const TransactionStatus = ({ status }: { status: string }) => {
+  const ok = status === "success";
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium", ok ? "text-black/55 dark:text-white/50" : "text-red-500")}>
+      <span className={cn("h-1.5 w-1.5 rounded-full", ok ? "bg-emerald-500" : "bg-red-500")} />
+      {ok ? "Success" : "Failed"}
+    </span>
+  );
+};
+
 export default Dashboard;

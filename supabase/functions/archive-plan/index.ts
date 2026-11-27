@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolvePaystackSecret } from "../_shared/paystackKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -65,7 +66,7 @@ serve(async (req) => {
     // Get organization with Paystack key
     const { data: org } = await supabase
       .from("organizations")
-      .select("id, paystack_secret_key")
+      .select("id")
       .eq("user_id", user.id)
       .single();
 
@@ -76,7 +77,7 @@ serve(async (req) => {
       );
     }
 
-    const paystackSecretKey = org.paystack_secret_key || Deno.env.get("PAYSTACK_SECRET_KEY");
+    const paystackSecretKey = await resolvePaystackSecret(org?.id);
     if (!paystackSecretKey) {
       return new Response(
         JSON.stringify({ error: "Paystack not configured" }),

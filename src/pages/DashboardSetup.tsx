@@ -13,10 +13,11 @@ interface Organization {
   id: string;
   org_name: string;
   email: string;
-  paystack_secret_key?: string | null;
+  paystack_connected?: boolean | null;
   paystack_public_key?: string | null;
   recurra_handling_request?: boolean | null;
   recurra_keys_managed?: boolean | null;
+  uses_platform_key?: boolean | null;
 }
 
 const DashboardSetup = () => {
@@ -80,7 +81,7 @@ const DashboardSetup = () => {
 
   if (loading) return <PremiumLoader message="Loading setup" />;
 
-  const setupComplete = (!!organization?.paystack_secret_key || !!organization?.recurra_keys_managed) && hasPlans;
+  const setupComplete = (!!organization?.paystack_connected || !!organization?.uses_platform_key) && hasPlans;
 
   return (
     <SidebarInset className="flex-1 flex flex-col min-w-0">
@@ -106,12 +107,12 @@ const DashboardSetup = () => {
           </div>
 
           <SetupProgressCard
-            hasPaymentProvider={!!organization?.paystack_secret_key || !!organization?.recurra_keys_managed}
+            hasPaymentProvider={!!organization?.paystack_connected || !!organization?.uses_platform_key}
             hasPlans={hasPlans}
             orgId={organization?.id}
             orgName={organization?.org_name}
-            isRecurraPending={!!organization?.recurra_handling_request && !organization?.recurra_keys_managed}
-            isRecurraManaged={!!organization?.recurra_keys_managed}
+            isRecurraPending={!!organization?.recurra_handling_request && !organization?.paystack_connected && !organization?.uses_platform_key}
+            isRecurraManaged={!!organization?.uses_platform_key}
           />
 
           <div

@@ -1,42 +1,39 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useSuperadmin } from "@/hooks/useSuperadmin";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { CheckCircle2, Edit3, ExternalLink, FileCheck, FileText, Loader2, RefreshCw, SearchX, ShieldCheck, Unlock, XCircle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { useSuperadmin } from "@/hooks/useSuperadmin";
+import { PremiumLoader } from "@/components/PremiumLoader";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { DetailList } from "@/components/AdminDialogs";
 import {
-  Loader2, Search, FileCheck, CheckCircle2, XCircle, Clock,
-  Building, Download, Eye, ArrowLeft, RefreshCw, Lock, Edit3
-} from "lucide-react";
-import { PremiumLoader, PremiumSpinner } from "@/components/PremiumLoader";
+  AdminPage,
+  EmptyState,
+  Initials,
+  Panel,
+  SearchField,
+  StatTile,
+  StatusPill,
+  formatDate,
+  headerIconButton,
+  listDivider,
+  rowPositiveButton,
+  rowPrimaryButton,
+  rowSecondaryButton,
+  titleCase,
+} from "@/components/pageKit";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
+  primaryActionClass,
+  secondaryActionClass,
+  sheetDescriptionClass,
+  sheetFieldClass,
+  sheetLabelClass,
+  sheetTitleClass,
+} from "@/components/payments/paymentKit";
+import { APPLE_FONT } from "@/lib/appleLayout";
+import { cn } from "@/lib/utils";
 
 interface KYCSubmission {
   id: string;
@@ -62,610 +59,452 @@ interface KYCEditRequest {
   created_at: string;
 }
 
+type View = "pending" | "verified" | "edits";
+
+// kyc_edit_requests isn't in the generated Supabase types yet
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const editRequestsTable = () => (supabase as any).from("kyc_edit_requests");
+
+const pretty = (value: string | null | undefined) => (value ? titleCase(value.replace(/_/g, " ")) : "Not provided");
+
 export default function SuperAdminKYC() {
-  const navigate = useNavigate();
   const { hasPanelAccess, loading: authLoading } = useSuperadmin();
   const [submissions, setSubmissions] = useState<KYCSubmission[]>([]);
+  const [editRequests, setEditRequests] = useState<KYCEditRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedSubmission, setSelectedSubmission] = useState<KYCSubmission | null>(null);
-  const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
+  const [view, setView] = useState<View>("pending");
+
+  const [selected, setSelected] = useState<KYCSubmission | null>(null);
   const [adminNotes, setAdminNotes] = useState("");
-  const [processing, setProcessing] = useState(false);
-  const [editRequests, setEditRequests] = useState<KYCEditRequest[]>([]);
-  const [activeTab, setActiveTab] = useState("submissions");
-  const [sendEmail, setSendEmail] = useState(false);
+  const [processing, setProcessing] = useState<"approve" | "deny" | null>(null);
+  const [processingRequest, setProcessingRequest] = useState<string | null>(null);
+  const [sendEmail, setSendEmail] = useState(true);
   const [emailSubject, setEmailSubject] = useState("");
   const [emailMessage, setEmailMessage] = useState("");
 
-  const fetchSubmissions = async (showRefresh = false) => {
-    if (showRefresh) setRefreshing(true);
+  const fetchSubmissions = useCallback(async () => {
     try {
       const { data, error } = await supabase
         .from("organizations")
-        .select("id, org_name, email, business_name, business_type, business_nature, staff_count, monthly_revenue, is_registered, registration_document_url, kyc_verified, kyc_submitted_at")
+        .select(
+          "id, org_name, email, business_name, business_type, business_nature, staff_count, monthly_revenue, is_registered, registration_document_url, kyc_verified, kyc_submitted_at",
+        )
         .not("kyc_submitted_at", "is", null)
         .order("kyc_submitted_at", { ascending: false });
-
       if (error) throw error;
-      setSubmissions(data || []);
-      if (showRefresh) toast.success("Data refreshed");
-    } catch (error: any) {
+      setSubmissions((data as KYCSubmission[]) || []);
+    } catch (error) {
       console.error("Error fetching KYC submissions:", error);
       toast.error("Failed to fetch KYC submissions");
-    } finally {
-      if (showRefresh) setRefreshing(false);
     }
-  };
+  }, []);
 
-  const fetchEditRequests = async () => {
+  const fetchEditRequests = useCallback(async () => {
     try {
-      const { data, error } = await supabase
-        .from("kyc_edit_requests")
-        .select(`
-          id,
-          org_id,
-          reason,
-          status,
-          created_at,
-          organizations (
-            org_name
-          )
-        `)
+      const { data, error } = await editRequestsTable()
+        .select("id, org_id, reason, status, created_at, organizations ( org_name )")
         .eq("status", "pending")
         .order("created_at", { ascending: false });
-
       if (error) throw error;
-      
-      const formattedRequests = data.map((req: any) => ({
-        id: req.id,
-        org_id: req.org_id,
-        org_name: req.organizations?.org_name || "Unknown Org",
-        reason: req.reason,
-        status: req.status,
-        created_at: req.created_at
-      }));
-      
-      setEditRequests(formattedRequests);
-    } catch (error: any) {
+      setEditRequests(
+        ((data as (Omit<KYCEditRequest, "org_name"> & { organizations?: { org_name?: string } })[]) || []).map((req) => ({
+          id: req.id,
+          org_id: req.org_id,
+          org_name: req.organizations?.org_name || "Unknown organisation",
+          reason: req.reason,
+          status: req.status,
+          created_at: req.created_at,
+        })),
+      );
+    } catch (error) {
       console.error("Error fetching KYC edit requests:", error);
       toast.error("Failed to fetch edit requests");
     }
-  };
+  }, []);
+
+  const refreshAll = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      await Promise.all([fetchSubmissions(), fetchEditRequests()]);
+      setLoading(false);
+      setRefreshing(false);
+    },
+    [fetchSubmissions, fetchEditRequests],
+  );
 
   useEffect(() => {
-    if (hasPanelAccess) {
-      fetchSubmissions().then(() => setLoading(false));
-      fetchEditRequests();
-    }
-  }, [hasPanelAccess]);
+    if (hasPanelAccess) refreshAll();
+  }, [hasPanelAccess, refreshAll]);
 
-  const handleReview = (submission: KYCSubmission) => {
-    setSelectedSubmission(submission);
+  const openReview = (submission: KYCSubmission) => {
+    setSelected(submission);
     setAdminNotes("");
-    setSendEmail(true);
-    setEmailSubject(`KYC Verification Approved — ${submission.org_name}`);
+    setSendEmail(!submission.kyc_verified);
+    setEmailSubject(`KYC verification approved — ${submission.org_name}`);
     setEmailMessage(
-      `Hello ${submission.org_name},\n\nWe are pleased to inform you that your KYC verification at Recurra has been approved! You now have full access to all platform features.\n\nThank you for your cooperation.`
+      `Hello ${submission.org_name},\n\nWe are pleased to inform you that your KYC verification at Recurra has been approved! You now have full access to all platform features.\n\nThank you for your cooperation.`,
     );
-    setReviewDialogOpen(true);
+  };
+
+  const logAction = async (action: string, orgId: string, details: Record<string, unknown>) => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    await supabase.from("audit_logs").insert({ actor_id: user?.id, action, entity_type: "organization", entity_id: orgId, details } as never);
   };
 
   const handleApprove = async () => {
-    if (!selectedSubmission) return;
-    setProcessing(true);
+    if (!selected) return;
+    setProcessing("approve");
     try {
-      // 1. Update KYC status
-      const { error } = await supabase
-        .from("organizations")
-        .update({ kyc_verified: true })
-        .eq("id", selectedSubmission.id);
-
+      const { error } = await supabase.from("organizations").update({ kyc_verified: true }).eq("id", selected.id);
       if (error) throw error;
 
-      // 2. Create in-app notification for the modal
+      // Shows the approval modal on their dashboard
       const { error: notifError } = await supabase.from("notifications").insert({
-        org_id: selectedSubmission.id,
+        org_id: selected.id,
         title: "KYC Verification Approved",
         message: "Your KYC documents have been reviewed and approved. Welcome to Recurra!",
-        type: "kyc_approval"
+        type: "kyc_approval",
       });
-
       if (notifError) {
         console.error("Notification creation error:", notifError);
-        toast.warning("KYC approved, but dashboard notification failed to create");
+        toast.warning("Approved, but the dashboard notification wasn't created");
       }
 
-      // 3. Optional Email Notification
       if (sendEmail) {
         const { error: emailError } = await supabase.functions.invoke("superadmin", {
-          body: {
-            action: "send_email",
-            org_id: selectedSubmission.id,
-            subject: emailSubject,
-            message: emailMessage
-          }
+          body: { action: "send_email", org_id: selected.id, subject: emailSubject, message: emailMessage },
         });
         if (emailError) {
           console.error("Email error:", emailError);
-          toast.warning("KYC approved, but email delivery failed");
+          toast.warning("Approved, but the email didn't send");
         }
       }
 
-      // 4. Audit Log
-      const { data: { user } } = await supabase.auth.getUser();
-      await supabase.from("audit_logs").insert({
-        actor_id: user?.id,
-        action: "kyc_approved",
-        entity_type: "organization",
-        entity_id: selectedSubmission.id,
-        details: { admin_notes: adminNotes, email_sent: sendEmail },
-      });
-
-      toast.success("KYC approved successfully");
-      setReviewDialogOpen(false);
+      await logAction("kyc_approved", selected.id, { admin_notes: adminNotes, email_sent: sendEmail });
+      toast.success(`${selected.org_name} is verified`);
+      setSelected(null);
       fetchSubmissions();
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error approving KYC:", error);
       toast.error("Failed to approve KYC");
     } finally {
-      setProcessing(false);
+      setProcessing(null);
     }
   };
 
   const handleDeny = async () => {
-    if (!selectedSubmission) return;
-    setProcessing(true);
+    if (!selected) return;
+    setProcessing("deny");
     try {
-      const { error } = await supabase
-        .from("organizations")
-        .update({ 
-          kyc_verified: false,
-          kyc_submitted_at: null // Allow resubmission
-        })
-        .eq("id", selectedSubmission.id);
-
+      // Clearing the submission date lets them submit again
+      const { error } = await supabase.from("organizations").update({ kyc_verified: false, kyc_submitted_at: null }).eq("id", selected.id);
       if (error) throw error;
 
-      // Log the action
-      const { data: { user } } = await supabase.auth.getUser();
-      await supabase.from("audit_logs").insert({
-        actor_id: user?.id,
-        action: "kyc_denied",
-        entity_type: "organization",
-        entity_id: selectedSubmission.id,
-        details: { admin_notes: adminNotes },
-      });
-
-      toast.success("KYC denied - organization can resubmit");
-      setReviewDialogOpen(false);
+      await logAction("kyc_denied", selected.id, { admin_notes: adminNotes });
+      toast.success(`Sent back to ${selected.org_name} to resubmit`);
+      setSelected(null);
       fetchSubmissions();
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error denying KYC:", error);
       toast.error("Failed to deny KYC");
     } finally {
-      setProcessing(false);
+      setProcessing(null);
     }
   };
 
-  const handleProcessEditRequest = async (request: KYCEditRequest, status: 'approved' | 'rejected') => {
-    setProcessing(true);
+  const handleEditRequest = async (request: KYCEditRequest, status: "approved" | "rejected") => {
+    setProcessingRequest(request.id);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-
-      // 1. Update request status
-      const { error: requestError } = await supabase
-        .from("kyc_edit_requests")
-        .update({
-          status,
-          processed_by: user?.id,
-          processed_at: new Date().toISOString()
-        })
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      const { error: requestError } = await editRequestsTable()
+        .update({ status, processed_by: user?.id, processed_at: new Date().toISOString() })
         .eq("id", request.id);
-
       if (requestError) throw requestError;
 
-      if (status === 'approved') {
-        // 2. Unlock KYC for the organization
-        const { error: orgError } = await supabase
-          .from("organizations")
-          .update({ kyc_verified: false })
-          .eq("id", request.org_id);
-
+      if (status === "approved") {
+        const { error: orgError } = await supabase.from("organizations").update({ kyc_verified: false }).eq("id", request.org_id);
         if (orgError) throw orgError;
 
-        // 3. Notify organization
         await supabase.from("notifications").insert({
           org_id: request.org_id,
           title: "KYC Edit Request Approved",
           message: "Your request to edit your KYC information has been approved. Your profile is now unlocked for updates.",
-          type: "system"
+          type: "system",
         });
-
-        toast.success("Edit request approved and KYC unlocked");
+        toast.success(`${request.org_name} can now edit their KYC`);
       } else {
         toast.info("Edit request rejected");
       }
-
-      fetchEditRequests();
-      fetchSubmissions();
-    } catch (error: any) {
+      refreshAll();
+    } catch (error) {
       console.error("Error processing edit request:", error);
       toast.error("Failed to process request");
     } finally {
-      setProcessing(false);
+      setProcessingRequest(null);
     }
   };
 
-  const getStatusBadge = (submission: KYCSubmission) => {
-    if (submission.kyc_verified) {
-      return (
-        <Badge className="bg-green-500/10 text-green-500 border-green-500/20">
-          <CheckCircle2 className="h-3 w-3 mr-1" />
-          Verified
-        </Badge>
-      );
-    }
-    return (
-      <Badge variant="secondary">
-        <Clock className="h-3 w-3 mr-1" />
-        Pending Review
-      </Badge>
-    );
-  };
+  const pending = useMemo(() => submissions.filter((s) => !s.kyc_verified), [submissions]);
+  const verified = useMemo(() => submissions.filter((s) => s.kyc_verified), [submissions]);
 
-  const filteredSubmissions = submissions.filter(sub =>
-    sub.org_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    sub.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    sub.business_name?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const list = useMemo(() => {
+    const source = view === "verified" ? verified : pending;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return source;
+    return source.filter((s) => `${s.org_name} ${s.email} ${s.business_name ?? ""}`.toLowerCase().includes(q));
+  }, [view, pending, verified, searchQuery]);
 
-  const pendingCount = submissions.filter(s => !s.kyc_verified).length;
+  if (authLoading || loading) return <PremiumLoader fullScreen message="Loading KYC data..." variant="list" />;
+  if (!hasPanelAccess) return null;
 
-  if (authLoading || loading) {
-    return <PremiumLoader fullScreen message="Loading KYC data..." />;
-  }
-
-  if (!hasPanelAccess) {
-    return null;
-  }
+  const busy = !!processing;
 
   return (
-    <div className="container py-8 max-w-7xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/superadmin")}>
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
-              <FileCheck className="h-8 w-8 text-primary" />
-              KYC Management
-            </h1>
-            <p className="text-muted-foreground mt-1">Review and manage organization verification and edit requests</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" onClick={() => activeTab === "submissions" ? fetchSubmissions(true) : fetchEditRequests()} disabled={refreshing}>
-            <RefreshCw className={`h-4 w-4 mr-2 ${refreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
-        </div>
+    <AdminPage
+      title="KYC"
+      description="Check each organisation's business details before they get full access."
+      actions={
+        <button onClick={() => refreshAll(true)} disabled={refreshing} className={headerIconButton} aria-label="Refresh" title="Refresh">
+          <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+        </button>
+      }
+    >
+      <section className="stagger-rows grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <StatTile icon={FileCheck} tone={pending.length ? "warning" : "neutral"} label="To review" value={pending.length} detail="Submitted, not yet verified" onClick={() => setView("pending")} />
+        <StatTile icon={ShieldCheck} tone="positive" label="Verified" value={verified.length} detail={`of ${submissions.length} submissions`} onClick={() => setView("verified")} />
+        <StatTile
+          icon={Edit3}
+          tone={editRequests.length ? "info" : "neutral"}
+          label="Edit requests"
+          value={editRequests.length}
+          detail="Want to change verified details"
+          onClick={() => setView("edits")}
+          className="col-span-2 lg:col-span-1"
+        />
+      </section>
+
+      <div className="-mx-1 overflow-x-auto px-1 scrollbar-hide">
+        <SegmentedControl<View>
+          label="KYC queue"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "pending", label: `To review ${pending.length}` },
+            { value: "verified", label: `Verified ${verified.length}` },
+            { value: "edits", label: `Edit requests ${editRequests.length}` },
+          ]}
+          className="[&_button]:px-4 [&_button]:py-1.5 [&_button]:text-[12px]"
+        />
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="bg-muted/50 p-1">
-          <TabsTrigger value="submissions" className="gap-2">
-            <FileCheck className="h-4 w-4" />
-            KYC Submissions
-            {pendingCount > 0 && (
-              <Badge variant="destructive" className="ml-2 h-5 w-5 p-0 flex items-center justify-center rounded-full text-[10px]">
-                {pendingCount}
-              </Badge>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="edit-requests" className="gap-2">
-            <Edit3 className="h-4 w-4" />
-            Edit Requests
-            {editRequests.length > 0 && (
-              <Badge variant="destructive" className="ml-2 h-5 w-5 p-0 flex items-center justify-center rounded-full text-[10px]">
-                {editRequests.length}
-              </Badge>
-            )}
-          </TabsTrigger>
-        </TabsList>
+      {view === "edits" ? (
+        <Panel>
+          {editRequests.length === 0 ? (
+            <EmptyState icon={CheckCircle2} tone="positive" title="No edit requests" description="When a verified organisation asks to change its details, it appears here." />
+          ) : (
+            <ul className={cn("stagger-rows", listDivider)}>
+              {editRequests.map((request) => (
+                <li key={request.id} className="px-4 py-4 sm:px-5">
+                  <div className="flex items-start gap-3">
+                    <Initials name={request.org_name} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[14px] font-semibold text-black dark:text-white">{request.org_name}</p>
+                      <p className="text-[12px] text-black/45 dark:text-white/40">Asked {formatDate(request.created_at)}</p>
+                      <p className="mt-2 rounded-[12px] bg-black/[0.03] px-3.5 py-2.5 text-[13px] leading-relaxed text-black/75 dark:bg-white/[0.05] dark:text-white/70">
+                        {request.reason}
+                      </p>
+                      <div className="mt-3 flex justify-end gap-2">
+                        <button onClick={() => handleEditRequest(request, "rejected")} disabled={processingRequest === request.id} className={rowSecondaryButton}>
+                          <XCircle className="h-3.5 w-3.5" /> Reject
+                        </button>
+                        <button onClick={() => handleEditRequest(request, "approved")} disabled={processingRequest === request.id} className={rowPositiveButton}>
+                          {processingRequest === request.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Unlock className="h-3.5 w-3.5" />}
+                          Unlock for editing
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      ) : (
+        <Panel>
+          <div className="border-b border-black/[0.05] px-4 py-3 sm:px-5 dark:border-white/[0.06]">
+            <SearchField value={searchQuery} onChange={setSearchQuery} placeholder="Organisation, business or email" className="sm:max-w-sm" />
+          </div>
+          {list.length === 0 ? (
+            searchQuery ? (
+              <EmptyState icon={SearchX} title="No matches" description="No submission fits this search." />
+            ) : view === "pending" ? (
+              <EmptyState icon={CheckCircle2} tone="positive" title="All caught up" description="New KYC submissions will appear here." />
+            ) : (
+              <EmptyState icon={ShieldCheck} title="No verified organisations yet" />
+            )
+          ) : (
+            <ul key={view} className={cn("stagger-rows", listDivider)}>
+              {list.map((s) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={() => openReview(s)}
+                    className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-black/[0.018] sm:px-5 dark:hover:bg-white/[0.025]"
+                  >
+                    <Initials name={s.org_name} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[14px] font-medium text-black dark:text-white">{s.org_name}</p>
+                      <p className="truncate text-[12px] text-black/45 dark:text-white/40">
+                        {[s.business_name, s.business_type && pretty(s.business_type), s.kyc_submitted_at && `submitted ${formatDate(s.kyc_submitted_at)}`]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    </div>
+                    <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+                      {s.registration_document_url ? (
+                        <StatusPill tone="neutral">
+                          <FileText className="h-3 w-3" /> Document
+                        </StatusPill>
+                      ) : (
+                        <StatusPill tone="neutral">No document</StatusPill>
+                      )}
+                    </div>
+                    {s.kyc_verified ? (
+                      <StatusPill tone="positive">Verified</StatusPill>
+                    ) : (
+                      <span className={cn(rowPrimaryButton, "pointer-events-none")}>Review</span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      )}
 
-        <TabsContent value="submissions">
-          <Card className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden">
-            <CardHeader className="bg-muted/30 border-b border-border/50">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                  <CardTitle>All KYC Submissions</CardTitle>
-                  <CardDescription>Organizations that have submitted KYC information</CardDescription>
-                </div>
-                <div className="relative w-full md:w-64">
-                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Search submissions..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-9 bg-background"
-                  />
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader className="bg-muted/10">
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="pl-6">Organization</TableHead>
-                    <TableHead>Business Name</TableHead>
-                    <TableHead>Business Type</TableHead>
-                    <TableHead>Staff Count</TableHead>
-                    <TableHead>Document</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Submitted</TableHead>
-                    <TableHead className="pr-6"></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredSubmissions.map((submission) => (
-                    <TableRow key={submission.id} className="hover:bg-muted/30 transition-colors">
-                      <TableCell className="pl-6">
-                        <div>
-                          <p className="font-medium text-foreground">{submission.org_name}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">{submission.email}</p>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{submission.business_name || "-"}</TableCell>
-                      <TableCell className="capitalize text-muted-foreground">{submission.business_type?.replace(/_/g, " ") || "-"}</TableCell>
-                      <TableCell className="text-muted-foreground">{submission.staff_count || "-"}</TableCell>
-                      <TableCell>
-                        {submission.registration_document_url ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-primary hover:text-primary/80 hover:bg-primary/10"
-                            onClick={() => window.open(submission.registration_document_url!, "_blank")}
-                          >
-                            <Download className="h-4 w-4 mr-1.5" />
-                            Download
-                          </Button>
-                        ) : (
-                          <span className="text-muted-foreground italic text-sm">None</span>
-                        )}
-                      </TableCell>
-                      <TableCell>{getStatusBadge(submission)}</TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {submission.kyc_submitted_at
-                          ? new Date(submission.kyc_submitted_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-                          : "-"}
-                      </TableCell>
-                      <TableCell className="pr-6">
-                        <div className="flex justify-end">
-                          <Button variant="ghost" size="sm" onClick={() => handleReview(submission)} className="border border-input hover:bg-accent hover:text-accent-foreground">
-                            <Eye className="h-4 w-4 mr-1.5" />
-                            Review
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {filteredSubmissions.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
-                        {searchQuery ? "No submissions match your search" : "No KYC submissions yet"}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="edit-requests">
-          <Card className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden">
-            <CardHeader className="bg-muted/30 border-b border-border/50">
-              <CardTitle>KYC Edit Requests</CardTitle>
-              <CardDescription>Review requests to unlock verified profiles for editing</CardDescription>
-            </CardHeader>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader className="bg-muted/10">
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="pl-6">Organization</TableHead>
-                    <TableHead>Reason for Edit</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Requested On</TableHead>
-                    <TableHead className="pr-6 text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {editRequests.map((request) => (
-                    <TableRow key={request.id}>
-                      <TableCell className="pl-6 font-medium">{request.org_name}</TableCell>
-                      <TableCell className="max-w-md">
-                        <p className="text-sm line-clamp-2" title={request.reason}>{request.reason}</p>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="bg-amber-500/10 text-amber-500 border-amber-500/20">
-                          Pending
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground text-sm">
-                        {new Date(request.created_at).toLocaleDateString()}
-                      </TableCell>
-                      <TableCell className="pr-6">
-                        <div className="flex justify-end gap-2">
-                          <Button 
-                            variant="ghost" 
-                            size="sm" 
-                            className="text-destructive hover:bg-destructive/10"
-                            onClick={() => handleProcessEditRequest(request, 'rejected')}
-                            disabled={processing}
-                          >
-                            Reject
-                          </Button>
-                          <Button 
-                            size="sm" 
-                            className="bg-green-600 hover:bg-green-700"
-                            onClick={() => handleProcessEditRequest(request, 'approved')}
-                            disabled={processing}
-                          >
-                            Approve & Unlock
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {editRequests.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
-                        No pending edit requests
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
-
-      {/* Review Dialog */}
-      <Dialog open={reviewDialogOpen} onOpenChange={setReviewDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Building className="h-5 w-5" />
-              KYC Review - {selectedSubmission?.org_name}
-            </DialogTitle>
-            <DialogDescription>
-              Review the KYC submission details and approve or deny
-            </DialogDescription>
-          </DialogHeader>
-
-          {selectedSubmission && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label className="text-muted-foreground">Business Name</Label>
-                  <p className="font-medium">{selectedSubmission.business_name || "Not provided"}</p>
-                </div>
-                <div>
-                  <Label className="text-muted-foreground">Business Type</Label>
-                  <p className="font-medium capitalize">{selectedSubmission.business_type?.replace(/_/g, " ") || "Not provided"}</p>
-                </div>
-                <div>
-                  <Label className="text-muted-foreground">Staff Count</Label>
-                  <p className="font-medium">{selectedSubmission.staff_count || "Not provided"}</p>
-                </div>
-                <div>
-                  <Label className="text-muted-foreground">Monthly Revenue</Label>
-                  <p className="font-medium">{selectedSubmission.monthly_revenue || "Not provided"}</p>
-                </div>
-                <div>
-                  <Label className="text-muted-foreground">Registered Business</Label>
-                  <p className="font-medium">{selectedSubmission.is_registered ? "Yes" : "No"}</p>
-                </div>
-                <div>
-                  <Label className="text-muted-foreground">Document</Label>
-                  {selectedSubmission.registration_document_url ? (
-                    <Button
-                      variant="link"
-                      className="p-0 h-auto"
-                      onClick={() => window.open(selectedSubmission.registration_document_url!, "_blank")}
-                    >
-                      <Download className="h-4 w-4 mr-1" />
-                      Download Document
-                    </Button>
-                  ) : (
-                    <p className="text-muted-foreground">No document uploaded</p>
-                  )}
+      <Dialog open={!!selected} onOpenChange={(open) => !open && !busy && setSelected(null)}>
+        <DialogContent sheetOnMobile className="sm:max-w-[520px] dark:bg-[#1c1c1e]" style={{ fontFamily: APPLE_FONT }}>
+          {selected && (
+            <>
+              <div className="flex items-center gap-3 pr-10">
+                <Initials name={selected.org_name} className="h-11 w-11 text-[14px]" />
+                <div className="min-w-0">
+                  <DialogTitle className={cn(sheetTitleClass, "truncate pr-0")}>{selected.org_name}</DialogTitle>
+                  <DialogDescription className={cn(sheetDescriptionClass, "mt-0 truncate pr-0")}>{selected.email}</DialogDescription>
                 </div>
               </div>
 
-              {selectedSubmission.business_nature && (
-                <div>
-                  <Label className="text-muted-foreground">Business Nature</Label>
-                  <p className="font-medium">{selectedSubmission.business_nature}</p>
-                </div>
-              )}
+              <div className="mt-4">
+                <StatusPill tone={selected.kyc_verified ? "positive" : "warning"}>
+                  {selected.kyc_verified ? "Verified" : `Submitted ${formatDate(selected.kyc_submitted_at)}`}
+                </StatusPill>
+              </div>
 
-              <div className="space-y-2">
-                <Label>Admin Notes (Optional)</Label>
-                <Textarea
-                  value={adminNotes}
-                  onChange={(e) => setAdminNotes(e.target.value)}
-                  placeholder="Add notes about this review..."
-                  className="min-h-[80px]"
+              <div className="mt-3 rounded-[14px] bg-black/[0.025] px-4 dark:bg-white/[0.04]">
+                <DetailList
+                  rows={[
+                    { label: "Business name", value: selected.business_name || "Not provided" },
+                    { label: "Type", value: pretty(selected.business_type) },
+                    { label: "Staff", value: selected.staff_count || "Not provided" },
+                    { label: "Monthly revenue", value: selected.monthly_revenue || "Not provided" },
+                    { label: "Registered business", value: selected.is_registered ? "Yes" : "No" },
+                  ]}
                 />
               </div>
 
-              <div className="pt-4 border-t space-y-4">
-                <div className="flex items-center space-x-2">
-                  <Checkbox 
-                    id="send_email" 
-                    checked={sendEmail} 
-                    onCheckedChange={(checked) => setSendEmail(checked as boolean)}
-                  />
-                  <Label htmlFor="send_email" className="font-medium cursor-pointer">
-                    Send email notification to organization
-                  </Label>
+              {selected.business_nature && (
+                <div className="mt-3">
+                  <p className={sheetLabelClass}>What they do</p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-black/75 dark:text-white/70">{selected.business_nature}</p>
                 </div>
+              )}
 
+              {selected.registration_document_url ? (
+                <a
+                  href={selected.registration_document_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 flex items-center gap-3 rounded-[14px] border border-black/[0.06] px-4 py-3 transition-colors hover:bg-black/[0.02] dark:border-white/10 dark:hover:bg-white/[0.04]"
+                >
+                  <FileText className="h-5 w-5 shrink-0 text-accent" />
+                  <span className="flex-1 text-[14px] font-medium text-black dark:text-white">Registration document</span>
+                  <ExternalLink className="h-4 w-4 text-black/30 dark:text-white/30" />
+                </a>
+              ) : (
+                <p className="mt-3 text-[12px] text-black/40 dark:text-white/35">No registration document uploaded.</p>
+              )}
+
+              <div className="mt-5 space-y-1.5">
+                <label htmlFor="kyc-notes" className={sheetLabelClass}>
+                  Internal note <span className="text-black/30 dark:text-white/30">(optional)</span>
+                </label>
+                <textarea
+                  id="kyc-notes"
+                  rows={2}
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  placeholder="Saved to the audit log"
+                  className={cn(sheetFieldClass, "h-auto min-h-[72px] resize-none py-3 leading-relaxed")}
+                />
+              </div>
+
+              <div className="mt-4 rounded-[14px] border border-black/[0.06] dark:border-white/10">
+                <label htmlFor="kyc-send-email" className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3">
+                  <span>
+                    <span className="block text-[14px] font-medium text-black dark:text-white">Email them when approved</span>
+                    <span className="block text-[12px] text-black/45 dark:text-white/40">Sent to {selected.email}</span>
+                  </span>
+                  <Switch id="kyc-send-email" checked={sendEmail} onCheckedChange={setSendEmail} />
+                </label>
                 {sendEmail && (
-                  <div className="space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
+                  <div className="animate-rise-in space-y-3 border-t border-black/[0.06] px-4 py-3 dark:border-white/10">
                     <div className="space-y-1.5">
-                      <Label htmlFor="email_subject">Email Subject</Label>
-                      <Input
-                        id="email_subject"
-                        value={emailSubject}
-                        onChange={(e) => setEmailSubject(e.target.value)}
-                        placeholder="Subject"
-                      />
+                      <label htmlFor="kyc-email-subject" className={sheetLabelClass}>
+                        Subject
+                      </label>
+                      <input id="kyc-email-subject" value={emailSubject} onChange={(e) => setEmailSubject(e.target.value)} className={sheetFieldClass} />
                     </div>
                     <div className="space-y-1.5">
-                      <Label htmlFor="email_message">Email Message</Label>
-                      <Textarea
-                        id="email_message"
+                      <label htmlFor="kyc-email-message" className={sheetLabelClass}>
+                        Message
+                      </label>
+                      <textarea
+                        id="kyc-email-message"
+                        rows={5}
                         value={emailMessage}
                         onChange={(e) => setEmailMessage(e.target.value)}
-                        placeholder="Customize your message..."
-                        className="min-h-[120px]"
+                        className={cn(sheetFieldClass, "h-auto min-h-[120px] resize-none py-3 leading-relaxed")}
                       />
                     </div>
                   </div>
                 )}
               </div>
-            </div>
-          )}
 
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setReviewDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDeny}
-              disabled={processing}
-            >
-              {processing ? <PremiumSpinner className="mr-2" /> : <XCircle className="h-4 w-4 mr-2" />}
-              Deny
-            </Button>
-            <Button
-              onClick={handleApprove}
-              disabled={processing}
-              className="bg-green-600 hover:bg-green-700"
-            >
-              {processing ? <PremiumSpinner className="mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
-              Approve
-            </Button>
-          </DialogFooter>
+              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row">
+                <button
+                  onClick={handleDeny}
+                  disabled={busy}
+                  className={cn(secondaryActionClass, "h-12 text-red-600 sm:flex-1 dark:text-red-400")}
+                  title="They'll be asked to submit again"
+                >
+                  {processing === "deny" ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
+                  Send back
+                </button>
+                <button onClick={handleApprove} disabled={busy || (sendEmail && (!emailSubject.trim() || !emailMessage.trim()))} className={cn(primaryActionClass, "sm:flex-1")}>
+                  {processing === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                  {selected.kyc_verified ? "Approve again" : "Approve"}
+                </button>
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminPage>
   );
 }

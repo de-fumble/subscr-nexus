@@ -46,7 +46,7 @@ export function RecurraLogoLoader({
     <div
       role="status"
       aria-live="polite"
-      className={cn("flex flex-col items-center gap-4 animate-in fade-in duration-300", className)}
+      className={cn("loader-delayed flex flex-col items-center gap-4", className)}
     >
       <div className={cn("relative", sizeMap[size])}>
         <LoaderRing className="absolute inset-0 h-full w-full" />
@@ -66,7 +66,7 @@ export function RecurraLogoLoader({
 
   if (fullScreen) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="min-h-[100dvh] flex items-center justify-center bg-background">
         {loader}
       </div>
     );

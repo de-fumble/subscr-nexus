@@ -1,37 +1,24 @@
-import { useEffect, useState, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { useSuperadmin } from "@/hooks/useSuperadmin";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Mail, MailCheck, RefreshCw, SearchX } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import {
-  Mail,
-  Search,
-  RefreshCw,
-  CheckCircle2,
-  XCircle,
-  Filter,
-  MailOpen,
-  TrendingUp,
-  AlertCircle,
-  X,
-  ChevronLeft,
-  ChevronRight,
-} from "lucide-react";
+import { useSuperadmin } from "@/hooks/useSuperadmin";
 import { PremiumLoader } from "@/components/PremiumLoader";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { format } from "date-fns";
+  AdminPage,
+  EmptyState,
+  Pager,
+  Panel,
+  SearchField,
+  StatTile,
+  StatusPill,
+  formatDateTime,
+  headerIconButton,
+  listDivider,
+} from "@/components/pageKit";
+import { cn } from "@/lib/utils";
 
 interface EmailLog {
   id: string;
@@ -48,440 +35,273 @@ interface EmailLog {
 }
 
 const EMAIL_TYPE_LABELS: Record<string, string> = {
-  login: "Login Alert",
-  logout: "Logout Notification",
+  login: "Login alert",
+  logout: "Logout notice",
   signup: "Welcome",
-  password_reset: "Password Reset",
-  otp: "OTP Verification",
-  kyc_approved: "KYC Approved",
-  superadmin_message: "Admin Message",
+  password_reset: "Password reset",
+  otp: "OTP",
+  kyc_approved: "KYC approved",
+  superadmin_message: "Admin message",
 };
 
-const EMAIL_TYPE_COLORS: Record<string, string> = {
-  login: "bg-blue-500/10 text-blue-600 border-blue-500/30",
-  logout: "bg-slate-500/10 text-slate-600 border-slate-500/30",
-  signup: "bg-emerald-500/10 text-emerald-600 border-emerald-500/30",
-  password_reset: "bg-amber-500/10 text-amber-600 border-amber-500/30",
-  otp: "bg-purple-500/10 text-purple-600 border-purple-500/30",
-  kyc_approved: "bg-teal-500/10 text-teal-600 border-teal-500/30",
-  superadmin_message: "bg-rose-500/10 text-rose-600 border-rose-500/30",
-};
-
+type Range = "all" | "today" | "7days" | "30days";
+type StatusFilter = "all" | "sent" | "failed";
+const RANGE_LABEL: Record<Range, string> = { all: "All time", today: "Today", "7days": "Last 7 days", "30days": "Last 30 days" };
 const PAGE_SIZE = 50;
+const DAY = 24 * 60 * 60 * 1000;
+
+function rangeStart(range: Range) {
+  const now = new Date();
+  if (range === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (range === "7days") return new Date(Date.now() - 7 * DAY);
+  if (range === "30days") return new Date(Date.now() - 30 * DAY);
+  return null;
+}
+
+// email_logs isn't in the generated Supabase types yet
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const emailLogs = () => (supabase as any).from("email_logs");
 
 export default function SuperAdminEmailHistory() {
-  const navigate = useNavigate();
   const { hasPanelAccess, loading: authLoading } = useSuperadmin();
 
   const [logs, setLogs] = useState<EmailLog[]>([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [summary, setSummary] = useState({ sent: 0, failed: 0 });
+  const [firstLoad, setFirstLoad] = useState(true);
+  const [fetching, setFetching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
 
-  // Pagination
   const [page, setPage] = useState(1);
-
-  // Filters
+  const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchInput, setSearchInput] = useState(""); // debounce buffer
-  const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [dateFilter, setDateFilter] = useState<string>("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [range, setRange] = useState<Range>("all");
 
-  // Debounce search input → searchQuery (resets to page 1)
+  // Debounce typing so each keystroke doesn't hit the database
   useEffect(() => {
-    const t = setTimeout(() => {
-      setSearchQuery(searchInput);
-      setPage(1);
-    }, 350);
+    const t = setTimeout(() => setSearchQuery(searchInput.trim()), 350);
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const fetchLogs = useCallback(async (showRefresh = false) => {
-    if (showRefresh) setRefreshing(true);
-    else setLoading(true);
-    try {
-      const from = (page - 1) * PAGE_SIZE;
-      const to = from + PAGE_SIZE - 1;
+  useEffect(() => setPage(1), [searchQuery, typeFilter, statusFilter, range]);
 
-      let query = supabase
-        .from("email_logs")
-        .select("*", { count: "exact" })
-        .order("sent_at", { ascending: false })
-        .range(from, to);
+  const fetchLogs = useCallback(
+    async (showRefresh = false) => {
+      if (showRefresh) setRefreshing(true);
+      else setFetching(true);
+      try {
+        const from = (page - 1) * PAGE_SIZE;
+        const cutoff = rangeStart(range)?.toISOString();
 
-      // Date filter
-      if (dateFilter !== "all") {
-        const now = new Date();
-        let cutoff: Date;
-        switch (dateFilter) {
-          case "today":
-            cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            break;
-          case "7days":
-            cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-            break;
-          case "30days":
-            cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-            break;
-          default:
-            cutoff = new Date(0);
+        let query = emailLogs().select("*", { count: "exact" }).order("sent_at", { ascending: false }).range(from, from + PAGE_SIZE - 1);
+        if (cutoff) query = query.gte("sent_at", cutoff);
+        if (typeFilter !== "all") query = query.eq("email_type", typeFilter);
+        if (statusFilter !== "all") query = query.eq("status", statusFilter);
+        if (searchQuery) {
+          const q = searchQuery.replace(/[%,()]/g, "");
+          query = query.or(`recipient_email.ilike.%${q}%,recipient_name.ilike.%${q}%,subject.ilike.%${q}%`);
         }
-        query = query.gte("sent_at", cutoff.toISOString());
+
+        // Delivery totals for the chosen period, independent of the other filters
+        const countFor = (status: string) => {
+          let q = emailLogs().select("id", { count: "exact", head: true }).eq("status", status);
+          if (cutoff) q = q.gte("sent_at", cutoff);
+          return q;
+        };
+
+        const [list, sent, failed] = await Promise.all([query, countFor("sent"), countFor("failed")]);
+        if (list.error) throw list.error;
+
+        setLogs((list.data as EmailLog[]) || []);
+        setTotalCount(list.count ?? 0);
+        setSummary({ sent: sent.count ?? 0, failed: failed.count ?? 0 });
+      } catch (error: unknown) {
+        toast.error(error instanceof Error ? error.message : "Failed to fetch email history");
+      } finally {
+        setFirstLoad(false);
+        setFetching(false);
+        setRefreshing(false);
       }
-
-      // Type filter
-      if (typeFilter !== "all") {
-        query = query.eq("email_type", typeFilter);
-      }
-
-      // Status filter
-      if (statusFilter !== "all") {
-        query = query.eq("status", statusFilter);
-      }
-
-      // Search filter (partial match on email or subject)
-      if (searchQuery.trim()) {
-        query = query.or(
-          `recipient_email.ilike.%${searchQuery.trim()}%,recipient_name.ilike.%${searchQuery.trim()}%,subject.ilike.%${searchQuery.trim()}%`
-        );
-      }
-
-      const { data, error, count } = await query;
-      if (error) throw error;
-
-      setLogs((data as EmailLog[]) || []);
-      setTotalCount(count ?? 0);
-      if (showRefresh) toast.success("Email history refreshed");
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Failed to fetch email history";
-      toast.error(message);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [page, dateFilter, typeFilter, statusFilter, searchQuery]);
+    },
+    [page, range, typeFilter, statusFilter, searchQuery],
+  );
 
   useEffect(() => {
     if (hasPanelAccess) fetchLogs();
   }, [hasPanelAccess, fetchLogs]);
 
-  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  if (authLoading || firstLoad) return <PremiumLoader fullScreen message="Loading email history..." variant="list" />;
+  if (!hasPanelAccess) return null;
 
-  const hasFilters = searchInput || typeFilter !== "all" || statusFilter !== "all" || dateFilter !== "all";
+  const total = summary.sent + summary.failed;
+  const rate = total ? Math.round((summary.sent / total) * 1000) / 10 : null;
+  const filtering = !!(searchInput || typeFilter !== "all" || statusFilter !== "all");
 
   const clearFilters = () => {
     setSearchInput("");
     setSearchQuery("");
     setTypeFilter("all");
     setStatusFilter("all");
-    setDateFilter("all");
-    setPage(1);
   };
 
-  // Reset page when filters change (except search — handled by debounce)
-  useEffect(() => { setPage(1); }, [typeFilter, statusFilter, dateFilter]);
-
-  if (authLoading || loading) {
-    return <PremiumLoader fullScreen message="Loading email history..." />;
-  }
-
-  if (!hasPanelAccess) return null;
-
   return (
-    <div className="container py-6 max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
-            <Mail className="h-7 w-7 text-primary" />
-            Email History
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            All outbound emails sent across the platform
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => fetchLogs(true)}
-          disabled={refreshing}
-          className="shrink-0"
-        >
-          <RefreshCw className={`h-4 w-4 mr-2 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
-      </div>
+    <AdminPage
+      title="Email History"
+      description="Every email the platform has sent, and whether it reached the inbox."
+      actions={
+        <>
+          <SegmentedControl<Range>
+            label="Date range"
+            value={range}
+            onChange={setRange}
+            options={[
+              { value: "all", label: "All" },
+              { value: "today", label: "Today" },
+              { value: "7days", label: "7D" },
+              { value: "30days", label: "30D" },
+            ]}
+          />
+          <button onClick={() => fetchLogs(true)} disabled={refreshing} className={headerIconButton} aria-label="Refresh" title="Refresh">
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          </button>
+        </>
+      }
+    >
+      <section className="stagger-rows grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <StatTile icon={Mail} label="Sent" value={total.toLocaleString()} detail={RANGE_LABEL[range]} onClick={() => setStatusFilter("all")} />
+        <StatTile
+          icon={MailCheck}
+          tone="positive"
+          label="Delivered"
+          value={rate === null ? "—" : `${rate}%`}
+          detail={`${summary.sent.toLocaleString()} emails`}
+          onClick={() => setStatusFilter("sent")}
+        />
+        <StatTile
+          icon={AlertCircle}
+          tone={summary.failed ? "critical" : "neutral"}
+          label="Failed"
+          value={summary.failed.toLocaleString()}
+          detail={summary.failed ? "Tap to see why" : "Nothing bounced"}
+          onClick={() => setStatusFilter("failed")}
+          className="col-span-2 lg:col-span-1"
+        />
+      </section>
 
-      {/* Stats */}
-      <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
-        {[
-          {
-            label: "Total Emails",
-            value: totalCount,
-            icon: MailOpen,
-            color: "indigo",
-          },
-          {
-            label: "Page",
-            value: `${page} / ${totalPages}`,
-            icon: TrendingUp,
-            color: "violet",
-          },
-          {
-            label: "Per Page",
-            value: logs.length,
-            icon: CheckCircle2,
-            color: "emerald",
-          },
-          {
-            label: "Showing",
-            value: totalCount > 0
-              ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, totalCount)}`
-              : "—",
-            icon: XCircle,
-            color: "rose",
-          },
-        ].map(({ label, value, icon: Icon, color }) => (
-          <Card key={label} className="border-black/5 dark:border-white/5 shadow-sm relative overflow-hidden group">
-            <div className={`absolute inset-0 bg-gradient-to-br from-${color}-500/5 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500`} />
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium">{label}</CardTitle>
-              <div className={`h-8 w-8 rounded-full bg-${color}-500/10 flex items-center justify-center`}>
-                <Icon className={`h-4 w-4 text-${color}-500`} />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {value}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {/* Table Card */}
-      <Card className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden">
-        <CardHeader className="bg-muted/30 border-b border-border/50">
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <CardTitle>Email Log</CardTitle>
-                <CardDescription>
-                  {totalCount} email{totalCount !== 1 ? "s" : ""} total
-                  {hasFilters && " (filtered)"}
-                  {" · "}{logs.length} on this page
-                </CardDescription>
-              </div>
-
-              {hasFilters && (
-                <Button variant="ghost" size="sm" onClick={clearFilters} className="shrink-0 text-muted-foreground hover:text-foreground">
-                  <X className="h-4 w-4 mr-1" />
-                  Clear filters
-                </Button>
-              )}
-            </div>
-
-            {/* Filters Row */}
-            <div className="flex flex-col sm:flex-row gap-3">
-              {/* Search */}
-              <div className="relative flex-1">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="email-history-search"
-                  placeholder="Search by recipient, subject..."
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  className="pl-9 bg-background"
-                />
-              </div>
-
-              {/* Type filter */}
-              <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger id="email-type-filter" className="w-full sm:w-44 bg-background">
-                  <Filter className="h-3.5 w-3.5 mr-2 text-muted-foreground" />
-                  <SelectValue placeholder="Email type" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Types</SelectItem>
-                  {Object.entries(EMAIL_TYPE_LABELS).map(([key, label]) => (
-                    <SelectItem key={key} value={key}>{label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* Status filter */}
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger id="email-status-filter" className="w-full sm:w-36 bg-background">
-                  <SelectValue placeholder="Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Status</SelectItem>
-                  <SelectItem value="sent">Delivered</SelectItem>
-                  <SelectItem value="failed">Failed</SelectItem>
-                </SelectContent>
-              </Select>
-
-              {/* Date filter */}
-              <Select value={dateFilter} onValueChange={setDateFilter}>
-                <SelectTrigger id="email-date-filter" className="w-full sm:w-36 bg-background">
-                  <SelectValue placeholder="Date range" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Time</SelectItem>
-                  <SelectItem value="today">Today</SelectItem>
-                  <SelectItem value="7days">Last 7 Days</SelectItem>
-                  <SelectItem value="30days">Last 30 Days</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CardHeader>
-
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-muted/10">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-6">Recipient</TableHead>
-                  <TableHead>Subject</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right pr-6">Sent At</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {logs.map((log) => (
-                  <TableRow
-                    key={log.id}
-                    className="hover:bg-muted/30 transition-colors group"
-                  >
-                    {/* Recipient */}
-                    <TableCell className="pl-6">
-                      <div className="flex flex-col min-w-0">
-                        {log.recipient_name && (
-                          <span className="font-medium text-sm truncate max-w-[180px]">
-                            {log.recipient_name}
-                          </span>
-                        )}
-                        <span className="text-xs text-muted-foreground truncate max-w-[180px]">
-                          {log.recipient_email}
-                        </span>
-                      </div>
-                    </TableCell>
-
-                    {/* Subject */}
-                    <TableCell className="max-w-[240px]">
-                      <span className="text-sm truncate block max-w-[240px]" title={log.subject}>
-                        {log.subject}
-                      </span>
-                    </TableCell>
-
-                    {/* Type */}
-                    <TableCell>
-                      <Badge
-                        className={`text-[11px] font-medium border ${EMAIL_TYPE_COLORS[log.email_type] ?? "bg-muted text-muted-foreground border-border"}`}
-                      >
-                        {EMAIL_TYPE_LABELS[log.email_type] ?? log.email_type}
-                      </Badge>
-                    </TableCell>
-
-                    {/* Status */}
-                    <TableCell>
-                      {log.status === "sent" ? (
-                        <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                          <span className="text-xs font-medium">Delivered</span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400" title={log.error_message ?? undefined}>
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                          <span className="text-xs font-medium">Failed</span>
-                        </div>
-                      )}
-                    </TableCell>
-
-                    {/* Date */}
-                    <TableCell className="text-right text-muted-foreground text-sm pr-6 whitespace-nowrap">
-                      {format(new Date(log.sent_at), "MMM d, yyyy · h:mm a")}
-                    </TableCell>
-                  </TableRow>
+      <Panel>
+        <div className="flex flex-col gap-2.5 border-b border-black/[0.05] px-4 py-3 sm:px-5 lg:flex-row lg:items-center dark:border-white/[0.06]">
+          <SearchField value={searchInput} onChange={setSearchInput} placeholder="Recipient or subject" className="lg:w-64" />
+          <div className="flex items-center gap-2 lg:ml-auto">
+            <Select value={typeFilter} onValueChange={setTypeFilter}>
+              <SelectTrigger aria-label="Email type" className="h-9 flex-1 rounded-[10px] border-none bg-black/[0.05] text-[13px] sm:w-40 sm:flex-none dark:bg-white/[0.08]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All types</SelectItem>
+                {Object.entries(EMAIL_TYPE_LABELS).map(([key, label]) => (
+                  <SelectItem key={key} value={key}>
+                    {label}
+                  </SelectItem>
                 ))}
-
-                {logs.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center py-16 text-muted-foreground">
-                      <Mail className="h-10 w-10 mx-auto mb-3 opacity-20" />
-                      <p className="text-sm font-medium">No emails found</p>
-                      <p className="text-xs mt-1 opacity-70">
-                        {hasFilters
-                          ? "Try adjusting your filters"
-                          : "Emails will appear here as they are sent"}
-                      </p>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+              </SelectContent>
+            </Select>
+            <SegmentedControl<StatusFilter>
+              label="Delivery status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: "all", label: "All" },
+                { value: "sent", label: "Delivered" },
+                { value: "failed", label: "Failed" },
+              ]}
+            />
           </div>
+        </div>
 
-          {/* Pagination Footer */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between px-6 py-4 border-t border-border/50 bg-muted/20">
-              <p className="text-xs text-muted-foreground tabular-nums">
-                Showing <span className="font-semibold text-foreground">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, totalCount)}</span> of <span className="font-semibold text-foreground">{totalCount}</span> emails
-              </p>
+        {filtering && (
+          <div className="flex items-center justify-between border-b border-black/[0.05] px-4 py-2 text-[12px] text-black/50 sm:px-5 dark:border-white/[0.06] dark:text-white/45">
+            <span className="tabular-nums">{totalCount.toLocaleString()} matching</span>
+            <button onClick={clearFilters} className="font-medium text-accent hover:underline">
+              Clear
+            </button>
+          </div>
+        )}
 
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page === 1 || refreshing}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-
-                {/* Page number chips — show up to 7 around current page */}
-                {Array.from({ length: totalPages }, (_, i) => i + 1)
-                  .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 2)
-                  .reduce<(number | "...")[]>((acc, p, idx, arr) => {
-                    if (idx > 0 && p - (arr[idx - 1] as number) > 1) acc.push("...");
-                    acc.push(p);
-                    return acc;
-                  }, [])
-                  .map((item, idx) =>
-                    item === "..." ? (
-                      <span key={`ellipsis-${idx}`} className="px-1 text-muted-foreground text-sm">…</span>
-                    ) : (
-                      <Button
-                        key={item}
-                        variant={page === item ? "default" : "ghost"}
-                        size="icon"
-                        className="h-8 w-8 text-xs"
-                        onClick={() => setPage(item as number)}
-                        disabled={refreshing}
-                      >
-                        {item}
-                      </Button>
-                    )
-                  )}
-
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={page === totalPages || refreshing}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
+        <div className={cn("relative transition-opacity duration-200", fetching && "opacity-50")}>
+          {fetching && (
+            <Loader2 className="absolute right-4 top-3 z-10 h-4 w-4 animate-spin text-black/30 dark:text-white/30" aria-label="Loading" />
           )}
-        </CardContent>
-      </Card>
-    </div>
+          {logs.length === 0 ? (
+            filtering ? (
+              <EmptyState icon={SearchX} title="No matches" description="No email fits these filters." />
+            ) : (
+              <EmptyState icon={Mail} title="No emails" description={`Nothing was sent in this period (${RANGE_LABEL[range].toLowerCase()}).`} />
+            )
+          ) : (
+            <ul className={listDivider}>
+              {logs.map((log) => {
+                const delivered = log.status === "sent";
+                const open = expanded === log.id;
+                return (
+                  <li key={log.id}>
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(open ? null : log.id)}
+                      aria-expanded={open}
+                      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.018] sm:px-5 dark:hover:bg-white/[0.025]"
+                    >
+                      <span
+                        className={cn(
+                          "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                          delivered ? "bg-black/[0.05] text-black/45 dark:bg-white/[0.08] dark:text-white/45" : "bg-red-500/10 text-red-600 dark:text-red-400",
+                        )}
+                      >
+                        {delivered ? <Mail className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <p className="truncate text-[13px] font-medium text-black dark:text-white">{log.subject}</p>
+                          <p className="hidden shrink-0 text-[11px] text-black/40 tabular-nums sm:block dark:text-white/35">{formatDateTime(log.sent_at)}</p>
+                        </div>
+                        <p className="truncate text-[12px] text-black/45 dark:text-white/40">
+                          {log.recipient_name ? `${log.recipient_name} · ` : ""}
+                          {log.recipient_email}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <StatusPill tone={delivered ? "positive" : "critical"}>{delivered ? "Delivered" : "Failed"}</StatusPill>
+                          <StatusPill tone="neutral">{EMAIL_TYPE_LABELS[log.email_type] ?? log.email_type}</StatusPill>
+                          <span className="text-[11px] text-black/40 tabular-nums sm:hidden dark:text-white/35">{formatDateTime(log.sent_at)}</span>
+                        </div>
+                      </div>
+                      <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-black/25 transition-transform duration-200 ease-apple dark:text-white/25", open && "rotate-180")} />
+                    </button>
+                    {open && (
+                      <div className="animate-rise-in space-y-2 pb-3 pl-[60px] pr-4 sm:pr-5">
+                        {log.error_message && (
+                          <p className="rounded-[10px] bg-red-500/[0.06] px-3 py-2 text-[12px] leading-relaxed text-red-700 dark:bg-red-500/10 dark:text-red-300">{log.error_message}</p>
+                        )}
+                        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12px]">
+                          <dt className="text-black/40 dark:text-white/40">Provider ID</dt>
+                          <dd className="truncate font-mono text-black/70 dark:text-white/65">{log.resend_id || "—"}</dd>
+                          <dt className="text-black/40 dark:text-white/40">Organisation</dt>
+                          <dd className="truncate font-mono text-black/70 dark:text-white/65">{log.org_id || "—"}</dd>
+                        </dl>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {totalCount > PAGE_SIZE && (
+          <Pager page={page} pageCount={Math.ceil(totalCount / PAGE_SIZE)} onPage={setPage} total={totalCount} pageSize={PAGE_SIZE} />
+        )}
+      </Panel>
+    </AdminPage>
   );
 }

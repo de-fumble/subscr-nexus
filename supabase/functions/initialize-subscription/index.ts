@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { PaymentsNotEnabledError, resolveCollectionSecret } from "../_shared/paystackKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -37,11 +38,22 @@ serve(async (req) => {
 
     const { data: org } = await supabase
       .from("organizations")
-      .select("paystack_secret_key")
+      .select("id")
       .eq("id", plan.org_id)
       .single();
 
-    const paystackSecretKey = org?.paystack_secret_key || Deno.env.get("PAYSTACK_SECRET_KEY");
+    let paystackSecretKey: string;
+    try {
+      paystackSecretKey = await resolveCollectionSecret(org?.id);
+    } catch (e) {
+      if (e instanceof PaymentsNotEnabledError) {
+        return new Response(
+          JSON.stringify({ error: "This organisation isn't accepting payments right now.", code: "payments_not_enabled" }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      throw e;
+    }
 
     if (!paystackSecretKey) {
       return new Response(

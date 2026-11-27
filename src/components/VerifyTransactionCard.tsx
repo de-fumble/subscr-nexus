@@ -1,9 +1,23 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
-import { Search, Loader2, FileText, CheckCircle2, AlertCircle, Clock3, Mail, User, Hash, Calendar, CreditCard, Tag } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  ClipboardPaste,
+  Clock3,
+  FileText,
+  Loader2,
+  RotateCcw,
+  SearchX,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { TransactionReceiptDialog } from "./TransactionReceiptDialog";
-import { APPLE_FONT, card, pillBtn } from "@/lib/appleLayout";
+import { cn } from "@/lib/utils";
+import { card } from "@/lib/appleLayout";
+import { CopyGlyph, useCopy, primaryActionClass, secondaryActionClass } from "@/components/payments/paymentKit";
+import { formatDateTime } from "@/components/pageKit";
 
 interface TransactionDetails {
   reference: string;
@@ -26,208 +40,394 @@ interface VerifyTransactionCardProps {
   organization?: Organization | null;
 }
 
-const inputCls =
-  "w-full h-10 px-3.5 rounded-[10px] border border-black/[0.08] dark:border-white/[0.10] bg-white dark:bg-white/[0.04] text-[13px] text-black dark:text-white placeholder:text-black/25 dark:placeholder:text-white/25 outline-none transition-all focus:border-black/20 dark:focus:border-white/20 focus:ring-2 focus:ring-black/[0.04] dark:focus:ring-white/[0.06]";
+type Lookup =
+  | { state: "idle" }
+  | { state: "loading"; reference: string }
+  | { state: "found"; transaction: TransactionDetails }
+  | { state: "missing"; reference: string }
+  | { state: "error"; reference: string };
 
+const RECENT_KEY = "recurra:verify-recent";
+const RECENT_LIMIT = 4;
+
+function readRecent(): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(value) ? value.filter((v) => typeof v === "string").slice(0, RECENT_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRecent(list: string[]) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch {
+    // Storage unavailable (private mode): recent lookups just aren't remembered
+  }
+}
+
+const STATUS = {
+  success: {
+    icon: CheckCircle2,
+    title: "Payment successful",
+    ring: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    glow: "from-emerald-500/[0.07]",
+  },
+  failed: {
+    icon: AlertCircle,
+    title: "Payment failed",
+    ring: "bg-red-500/10 text-red-600 dark:text-red-400",
+    glow: "from-red-500/[0.06]",
+  },
+  pending: {
+    icon: Clock3,
+    title: "Payment pending",
+    ring: "bg-amber-500/[0.12] text-amber-600 dark:text-amber-400",
+    glow: "from-amber-500/[0.07]",
+  },
+} as const;
+
+const statusFor = (status: string) => (status === "success" ? STATUS.success : status === "failed" ? STATUS.failed : STATUS.pending);
+
+const formatAmount = (amount: number, currency: string) => {
+  const value = amount / 100;
+  try {
+    return new Intl.NumberFormat("en-NG", { style: "currency", currency: currency || "NGN", minimumFractionDigits: 2 }).format(value);
+  } catch {
+    return `${currency} ${value.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+  }
+};
+
+/**
+ * Look up a Paystack reference: one large field, then the payment as a receipt
+ * with its status up top. Not-found and errors are answered in place rather than
+ * only in a toast, so the page always shows what happened.
+ */
 export function VerifyTransactionCard({ organization }: VerifyTransactionCardProps) {
   const [reference, setReference] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [transaction, setTransaction] = useState<TransactionDetails | null>(null);
+  const [lookup, setLookup] = useState<Lookup>({ state: "idle" });
   const [showReceipt, setShowReceipt] = useState(false);
+  const [recent, setRecent] = useState<string[]>(readRecent);
+  const [canPaste, setCanPaste] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const handleVerify = async () => {
-    if (!reference.trim()) {
-      toast.error("Please enter a reference number");
+  useEffect(() => {
+    setCanPaste(typeof navigator !== "undefined" && !!navigator.clipboard?.readText);
+  }, []);
+
+  const remember = (ref: string) => {
+    const next = [ref, ...recent.filter((r) => r !== ref)].slice(0, RECENT_LIMIT);
+    setRecent(next);
+    writeRecent(next);
+  };
+
+  const verify = async (value = reference) => {
+    const ref = value.trim();
+    if (!ref) {
+      inputRef.current?.focus();
       return;
     }
-
-    setLoading(true);
-    setTransaction(null);
+    setReference(ref);
+    setLookup({ state: "loading", reference: ref });
 
     try {
       const { data, error } = await supabase.functions.invoke("verify-transaction", {
-        body: { reference: reference.trim() },
+        body: { reference: ref },
       });
-
       if (error) throw error;
 
-      if (data.transaction) {
-        setTransaction(data.transaction);
-        toast.success("Transaction found");
+      if (data?.transaction) {
+        setLookup({ state: "found", transaction: data.transaction });
+        remember(ref);
       } else {
-        toast.error("Transaction not found");
+        setLookup({ state: "missing", reference: ref });
       }
     } catch (error) {
       console.error("Error verifying transaction:", error);
-      toast.error("Failed to verify transaction");
-    } finally {
-      setLoading(false);
+      setLookup({ state: "error", reference: ref });
     }
   };
 
-  const getStatusConfig = (status: string) => {
-    if (status === "success") {
-      return {
-        icon: <CheckCircle2 className="h-[18px] w-[18px] text-emerald-500" strokeWidth={1.8} />,
-        label: "Successful",
-        bg: "bg-emerald-500/10",
-        text: "text-emerald-600 dark:text-emerald-400",
-        dot: "bg-emerald-500",
-      };
-    }
-    if (status === "failed") {
-      return {
-        icon: <AlertCircle className="h-[18px] w-[18px] text-red-500" strokeWidth={1.8} />,
-        label: "Failed",
-        bg: "bg-red-500/10",
-        text: "text-red-600 dark:text-red-400",
-        dot: "bg-red-500",
-      };
-    }
-    return {
-      icon: <Clock3 className="h-[18px] w-[18px] text-amber-500" strokeWidth={1.8} />,
-      label: "Pending",
-      bg: "bg-amber-500/10",
-      text: "text-amber-600 dark:text-amber-400",
-      dot: "bg-amber-500",
-    };
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    verify();
   };
+
+  const paste = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) {
+        setReference(text);
+        verify(text);
+      }
+    } catch {
+      inputRef.current?.focus();
+    }
+  };
+
+  const reset = () => {
+    setLookup({ state: "idle" });
+    setReference("");
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const loading = lookup.state === "loading";
 
   return (
-    <div style={{ fontFamily: APPLE_FONT }}>
-      {/* Search Input */}
-      <div className={`${card} p-5`}>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-black/35 dark:text-white/35 mb-3">
-          Transaction Reference
-        </p>
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-black/20 dark:text-white/20 pointer-events-none" />
+    <div className="space-y-4">
+      {/* ── Lookup ─────────────────────────────────────────────── */}
+      <section className={cn(card, "relative overflow-hidden px-5 pb-5 pt-7 sm:px-8 sm:pb-7 sm:pt-9")}>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-accent/[0.06] to-transparent" />
+        <div className="relative text-center">
+          <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-[14px] bg-accent/10 text-accent">
+            <ShieldCheck className="h-6 w-6" strokeWidth={1.8} />
+          </span>
+          <h2 className="text-[21px] font-semibold tracking-[-0.02em] text-black sm:text-[24px] dark:text-white">Verify a payment</h2>
+          <p className="mx-auto mt-1.5 max-w-[380px] text-[13px] leading-relaxed text-black/45 dark:text-white/45">
+            Enter a Paystack reference to confirm its status and issue a receipt.
+          </p>
+        </div>
+
+        <form onSubmit={onSubmit} className="relative mx-auto mt-6 max-w-[520px]">
+          <div className="flex items-center gap-1.5 rounded-[14px] bg-black/[0.04] p-1.5 ring-1 ring-inset ring-black/[0.06] transition-[background-color,box-shadow] duration-200 ease-apple focus-within:bg-white focus-within:ring-2 focus-within:ring-accent/45 dark:bg-white/[0.05] dark:ring-white/10 dark:focus-within:bg-white/[0.07]">
             <input
-              className={`${inputCls} pl-9`}
-              placeholder="Paste reference (e.g. TRX-abc123...)"
+              ref={inputRef}
               value={reference}
               onChange={(e) => setReference(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleVerify()}
+              placeholder="Transaction reference"
+              aria-label="Transaction reference"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              autoFocus
+              className="h-10 min-w-0 flex-1 bg-transparent pl-2.5 font-mono text-base tracking-tight text-black outline-none placeholder:font-sans placeholder:tracking-normal placeholder:text-black/30 sm:text-[14px] dark:text-white dark:placeholder:text-white/30"
             />
-          </div>
-          <button
-            onClick={handleVerify}
-            disabled={loading}
-            className={`${pillBtn} sm:min-w-[120px] justify-center h-10 text-[13px] px-5 disabled:opacity-35 disabled:pointer-events-none`}
-          >
-            {loading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Checking…
-              </>
-            ) : (
-              "Verify"
+            {reference && !loading && (
+              <button
+                type="button"
+                onClick={() => setReference("")}
+                aria-label="Clear"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-black/35 transition-colors hover:bg-black/[0.06] hover:text-black/60 dark:text-white/35"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+              </button>
             )}
-          </button>
-        </div>
+            {!reference && canPaste && (
+              <button
+                type="button"
+                onClick={paste}
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-3 text-[13px] font-medium text-black/55 transition-colors hover:bg-black/[0.05] hover:text-black dark:text-white/55 dark:hover:bg-white/[0.08]"
+              >
+                <ClipboardPaste className="h-4 w-4" /> <span className="hidden sm:inline">Paste</span>
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={loading || !reference.trim()}
+              aria-label="Verify"
+              className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-black px-4 text-[13px] font-semibold text-white transition-[opacity,transform] duration-150 ease-apple hover:bg-black/85 active:scale-95 disabled:opacity-30 dark:bg-white dark:text-black"
+            >
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" strokeWidth={2.5} />}
+              <span className="hidden sm:inline">{loading ? "Checking" : "Verify"}</span>
+            </button>
+          </div>
+
+          {recent.length > 0 && lookup.state === "idle" && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+              <span className="text-[11px] text-black/35 dark:text-white/35">Recent</span>
+              {recent.map((ref) => (
+                <button
+                  key={ref}
+                  type="button"
+                  onClick={() => verify(ref)}
+                  className="max-w-[180px] truncate rounded-full bg-black/[0.04] px-2.5 py-1 font-mono text-[11px] text-black/55 transition-colors hover:bg-black/[0.08] hover:text-black dark:bg-white/[0.06] dark:text-white/55 dark:hover:text-white"
+                >
+                  {ref}
+                </button>
+              ))}
+            </div>
+          )}
+        </form>
+      </section>
+
+      {/* ── Result ─────────────────────────────────────────────── */}
+      <div aria-live="polite">
+        {lookup.state === "loading" && <ResultSkeleton />}
+
+        {(lookup.state === "missing" || lookup.state === "error") && (
+          <section key={lookup.reference} className={cn(card, "animate-rise-in flex flex-col items-center px-6 py-10 text-center")}>
+            <span
+              className={cn(
+                "mb-3.5 flex h-11 w-11 items-center justify-center rounded-full",
+                lookup.state === "missing" ? "bg-black/[0.05] text-black/45 dark:bg-white/[0.08] dark:text-white/50" : "bg-red-500/10 text-red-500",
+              )}
+            >
+              {lookup.state === "missing" ? <SearchX className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}
+            </span>
+            <p className="text-[15px] font-semibold text-black dark:text-white">
+              {lookup.state === "missing" ? "No payment found" : "Couldn't check that reference"}
+            </p>
+            <p className="mt-1 max-w-[340px] text-[13px] leading-relaxed text-black/45 dark:text-white/45">
+              {lookup.state === "missing" ? (
+                <>
+                  Nothing matches <span className="break-all font-mono text-black/70 dark:text-white/70">{lookup.reference}</span>. Check for typos or
+                  extra characters.
+                </>
+              ) : (
+                "Something went wrong reaching Paystack. Try again in a moment."
+              )}
+            </p>
+            <div className="mt-5 flex gap-2">
+              {lookup.state === "error" && (
+                <button onClick={() => verify(lookup.reference)} className={cn(secondaryActionClass, "h-10")}>
+                  <RotateCcw className="h-4 w-4" /> Try again
+                </button>
+              )}
+              <button onClick={reset} className={cn(secondaryActionClass, "h-10")}>
+                New lookup
+              </button>
+            </div>
+          </section>
+        )}
+
+        {lookup.state === "found" && (
+          <TransactionResult
+            key={lookup.transaction.reference}
+            transaction={lookup.transaction}
+            onReceipt={() => setShowReceipt(true)}
+            onReset={reset}
+          />
+        )}
       </div>
 
-      {/* Results */}
-      {transaction && (
-        <div className="mt-4 space-y-3 animate-in fade-in-0 slide-in-from-bottom-2 duration-300">
-          {/* Status + Amount Banner */}
-          {(() => {
-            const config = getStatusConfig(transaction.status);
-            return (
-              <div className={`${card} p-5`}>
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-[10px] ${config.bg} flex items-center justify-center shrink-0`}>
-                      {config.icon}
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-black/35 dark:text-white/35 uppercase tracking-[0.04em] font-medium">Status</p>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className={`w-1.5 h-1.5 rounded-full ${config.dot}`} />
-                        <span className={`text-[14px] font-semibold ${config.text}`}>
-                          {config.label}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="sm:text-right">
-                    <p className="text-[11px] text-black/35 dark:text-white/35 uppercase tracking-[0.04em] font-medium">Amount</p>
-                    <p className="text-[22px] font-semibold tracking-[-0.02em] text-black dark:text-white tabular-nums mt-0.5">
-                      {transaction.currency} {(transaction.amount / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
+      {lookup.state === "idle" && <HowItWorks />}
 
-          {/* Details Grid */}
-          <div className={`${card} overflow-hidden divide-y divide-black/[0.04] dark:divide-white/[0.04]`}>
-            {[
-              {
-                icon: Hash,
-                label: "Reference",
-                value: transaction.reference,
-                mono: true,
-              },
-              {
-                icon: User,
-                label: "Customer",
-                value: transaction.customer_name || "N/A",
-              },
-              {
-                icon: Mail,
-                label: "Email",
-                value: transaction.customer_email || "N/A",
-              },
-              {
-                icon: Tag,
-                label: "Plan",
-                value: transaction.plan || "N/A",
-              },
-              {
-                icon: Calendar,
-                label: "Paid At",
-                value: transaction.paid_at ? new Date(transaction.paid_at).toLocaleString() : "N/A",
-              },
-            ].map((row, i) => (
-              <div key={i} className="flex items-center gap-3 px-5 py-3.5">
-                <div className="w-7 h-7 rounded-[7px] bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-center shrink-0">
-                  <row.icon className="h-3.5 w-3.5 text-black/35 dark:text-white/35" strokeWidth={2} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-[11px] text-black/30 dark:text-white/30 font-medium uppercase tracking-[0.04em]">{row.label}</p>
-                  <p className={`text-[13px] text-black dark:text-white mt-0.5 truncate ${row.mono ? "font-mono text-[12px]" : ""}`}>
-                    {row.value}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Generate Receipt CTA */}
-          {transaction.status === "success" && (
-            <button
-              onClick={() => setShowReceipt(true)}
-              className="w-full h-11 flex items-center justify-center gap-2 rounded-full bg-black dark:bg-white text-white dark:text-black text-[13px] font-medium hover:opacity-80 transition-all active:scale-[0.98]"
-            >
-              <FileText className="h-4 w-4" strokeWidth={1.8} />
-              Generate Receipt
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Receipt Dialog */}
-      {transaction && (
+      {lookup.state === "found" && (
         <TransactionReceiptDialog
           open={showReceipt}
           onOpenChange={setShowReceipt}
-          transaction={transaction}
+          transaction={lookup.transaction}
           organization={organization}
         />
       )}
     </div>
+  );
+}
+
+function TransactionResult({
+  transaction,
+  onReceipt,
+  onReset,
+}: {
+  transaction: TransactionDetails;
+  onReceipt: () => void;
+  onReset: () => void;
+}) {
+  const config = statusFor(transaction.status);
+  const StatusIcon = config.icon;
+  const { copied, copy } = useCopy();
+
+  const rows = [
+    { label: "Customer", value: transaction.customer_name || "—" },
+    { label: "Email", value: transaction.customer_email || "—" },
+    { label: "Plan", value: transaction.plan || "—" },
+    { label: "Paid", value: transaction.paid_at ? formatDateTime(transaction.paid_at) : "—" },
+  ];
+
+  return (
+    <section className={cn(card, "animate-rise-in overflow-hidden")}>
+      <div className={cn("relative bg-gradient-to-b to-transparent px-5 pb-6 pt-8 text-center sm:px-8", config.glow)}>
+        <span className={cn("verify-seal mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full", config.ring)}>
+          <StatusIcon className="h-7 w-7" strokeWidth={1.9} />
+        </span>
+        <p className="text-[13px] font-medium text-black/50 dark:text-white/50">{config.title}</p>
+        <p className="mt-1 text-[34px] font-semibold leading-none tracking-[-0.035em] text-black tabular-nums sm:text-[40px] dark:text-white">
+          {formatAmount(transaction.amount, transaction.currency)}
+        </p>
+      </div>
+
+      {/* Perforation: the card reads as a receipt from here down */}
+      <div aria-hidden="true" className="mx-5 border-t border-dashed border-black/[0.1] sm:mx-8 dark:border-white/[0.12]" />
+
+      <dl className="px-5 py-2 sm:px-8">
+        <div className="flex items-center justify-between gap-4 py-3">
+          <dt className="shrink-0 text-[13px] text-black/45 dark:text-white/45">Reference</dt>
+          <dd className="min-w-0">
+            <button
+              type="button"
+              onClick={() => copy(transaction.reference)}
+              className="group flex max-w-full items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 font-mono text-[12px] text-black transition-colors hover:bg-black/[0.04] dark:text-white dark:hover:bg-white/[0.06]"
+              title="Copy reference"
+            >
+              <span className="truncate">{transaction.reference}</span>
+              <CopyGlyph copied={copied} className={cn("h-3 w-3", copied ? "text-accent" : "text-black/30 group-hover:text-black/60 dark:text-white/30")} />
+            </button>
+          </dd>
+        </div>
+        {rows.map((row) => (
+          <div key={row.label} className="flex items-center justify-between gap-4 border-t border-black/[0.04] py-3 dark:border-white/[0.05]">
+            <dt className="shrink-0 text-[13px] text-black/45 dark:text-white/45">{row.label}</dt>
+            <dd className="min-w-0 truncate text-right text-[13px] font-medium text-black dark:text-white">{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="flex flex-col-reverse gap-2 border-t border-black/[0.05] p-4 sm:flex-row sm:justify-end sm:px-8 dark:border-white/[0.06]">
+        <button onClick={onReset} className={cn(secondaryActionClass, "h-11 sm:h-10")}>
+          New lookup
+        </button>
+        {transaction.status === "success" && (
+          <button onClick={onReceipt} className={cn(primaryActionClass, "h-11 sm:h-10 sm:w-auto sm:px-5 sm:text-[14px]")}>
+            <FileText className="h-4 w-4" strokeWidth={2} />
+            Generate receipt
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ResultSkeleton() {
+  return (
+    <section className={cn(card, "animate-rise-in overflow-hidden")} aria-label="Checking">
+      <div className="flex flex-col items-center px-5 pb-6 pt-8">
+        <div className="skeleton mb-4 h-14 w-14 rounded-full" />
+        <div className="skeleton h-3 w-28 rounded-full" />
+        <div className="skeleton mt-3 h-8 w-44 rounded-lg" />
+      </div>
+      <div className="mx-5 border-t border-dashed border-black/[0.08] sm:mx-8" />
+      <div className="space-y-4 px-5 py-5 sm:px-8">
+        {[60, 44, 52, 38, 48].map((w) => (
+          <div key={w} className="flex justify-between">
+            <div className="skeleton h-3 w-16 rounded-full" />
+            <div className="skeleton h-3 rounded-full" style={{ width: `${w}%` }} />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function HowItWorks() {
+  const steps = [
+    { title: "Enter the reference", body: "From the Paystack email, dashboard or the customer's bank alert." },
+    { title: "Confirm the status", body: "See the amount, customer and whether it went through." },
+    { title: "Issue a receipt", body: "Download a branded PDF receipt for successful payments." },
+  ];
+  return (
+    <ol className="grid gap-3 px-1 sm:grid-cols-3 sm:gap-5">
+      {steps.map((step, i) => (
+        <li key={step.title} className="flex gap-3 sm:flex-col sm:gap-2">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[11px] font-semibold text-black/55 tabular-nums dark:bg-white/[0.08] dark:text-white/55">
+            {i + 1}
+          </span>
+          <div>
+            <p className="text-[13px] font-semibold text-black dark:text-white">{step.title}</p>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-black/45 dark:text-white/40">{step.body}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }

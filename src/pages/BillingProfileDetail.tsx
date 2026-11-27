@@ -1,64 +1,87 @@
 import { useEffect, useState, useMemo } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import {
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Hash,
+  History,
+  Loader2,
+  Mail,
+  Pencil,
+  Phone,
+  RefreshCw,
+  Search,
+  Wallet,
+  X,
+  XCircle,
+} from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useOrgRole } from "@/hooks/useOrgRole";
+import { cn } from "@/lib/utils";
+import { APPLE_FONT, card, pageInner } from "@/lib/appleLayout";
 import { PremiumLoader } from "@/components/PremiumLoader";
 import { SubscriberAvatar } from "@/components/SubscriberAvatar";
- import { useParams, useNavigate } from "react-router-dom";
- import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
- import { Button } from "@/components/ui/button";
- import { Input } from "@/components/ui/input";
- import { Label } from "@/components/ui/label";
- import { supabase } from "@/integrations/supabase/client";
- import { toast } from "sonner";
- import {
-   User,
-   Mail,
-   Phone,
-   Calendar,
-   CreditCard,
-   DollarSign,
-   History,
-   XCircle,
-   Shield,
-   Activity,
-   Wallet,
-   Info,
-   ArrowUpRight,
-   Search,
-   Filter,
-   RefreshCw,
-   Loader2,
-   Copy,
-   CheckCircle,
-   AlertTriangle,
-   Edit2,
-   Save,
-   X,
-   ArrowLeft,
- } from "lucide-react";
- import { useOrgRole } from "@/hooks/useOrgRole";
- import {
-   Table,
-   TableBody,
-   TableCell,
-   TableHead,
-   TableHeader,
-   TableRow,
- } from "@/components/ui/table";
- import { Badge } from "@/components/ui/badge";
- import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
- import {
-   AlertDialog,
-   AlertDialogAction,
-   AlertDialogCancel,
-   AlertDialogContent,
-   AlertDialogDescription,
-   AlertDialogFooter,
-   AlertDialogHeader,
-   AlertDialogTitle,
-   AlertDialogTrigger,
- } from "@/components/ui/alert-dialog";
- import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
- 
- 
+import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { formatNairaCompact } from "@/components/charts/chartKit";
+import {
+  CopyGlyph,
+  primaryActionClass,
+  secondaryActionClass,
+  sheetDescriptionClass,
+  sheetFieldClass,
+  sheetLabelClass,
+  sheetTitleClass,
+  useCopy,
+} from "@/components/payments/paymentKit";
+import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+
+type DetailTab = "subscriptions" | "payments" | "revenue";
+
+const DETAIL_TABS = [
+  { value: "subscriptions", label: "Subscriptions" },
+  { value: "payments", label: "Payments" },
+  { value: "revenue", label: "Revenue" },
+] as const;
+
+/** Payments shown at first, and added by each "Show more" */
+const PAYMENTS_PAGE = 20;
+
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+const isSuccessful = (status: string) => {
+  const s = status.toLowerCase();
+  return s === "success" || s === "successful";
+};
+
+const headerButton =
+  "flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium transition-[background-color,color,opacity,transform] duration-150 ease-apple active:scale-95 disabled:pointer-events-none disabled:opacity-40";
+const headerIconButton = cn(
+  headerButton,
+  "w-8 text-black/50 hover:bg-black/[0.06] hover:text-black/80 dark:text-white/50 dark:hover:bg-white/10 dark:hover:text-white/80",
+);
+const headerSecondaryButton = cn(
+  headerButton,
+  "px-3.5 bg-white text-black shadow-[0_1px_2px_rgba(0,0,0,0.05),0_0_0_0.5px_rgba(0,0,0,0.08)] hover:bg-white/70 dark:bg-white/10 dark:text-white dark:shadow-none",
+);
+const rowActionButton =
+  "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-[background-color,color,transform] duration-150 ease-apple active:scale-95 disabled:pointer-events-none disabled:opacity-50";
+
 interface BillingProfile {
   id: string;
   profile_number: string | null;
@@ -95,7 +118,7 @@ interface BillingProfile {
    org_name: string;
    email: string;
    logo_url?: string | null;
-   paystack_secret_key?: string | null;
+   paystack_connected?: boolean | null;
  }
  
  export default function BillingProfileDetail() {
@@ -109,13 +132,21 @@ interface BillingProfile {
    const [userEmail, setUserEmail] = useState<string | undefined>();
    const [totalSpend, setTotalSpend] = useState(0);
    const [spendByPlan, setSpendByPlan] = useState<Record<string, number>>({});
-   const [copiedId, setCopiedId] = useState(false);
    const [isEditing, setIsEditing] = useState(false);
    const [editName, setEditName] = useState("");
    const [editPhone, setEditPhone] = useState("");
    const [saving, setSaving] = useState(false);
    const [cancellingSubscription, setCancellingSubscription] = useState<string | null>(null);
    const [retryingPayment, setRetryingPayment] = useState<string | null>(null);
+   const [refreshing, setRefreshing] = useState(false);
+   const [tab, setTab] = useState<DetailTab>("subscriptions");
+   const [paymentQuery, setPaymentQuery] = useState("");
+   const [visiblePayments, setVisiblePayments] = useState(PAYMENTS_PAGE);
+   // The plan outlives the open flag so the dialog's text holds while it animates closed
+   const [cancelPlan, setCancelPlan] = useState<Plan | null>(null);
+   const [cancelPlanOpen, setCancelPlanOpen] = useState(false);
+   const [cancelAllOpen, setCancelAllOpen] = useState(false);
+   const [cancellingAll, setCancellingAll] = useState(false);
    const { role, canAccessSettings, canWrite } = useOrgRole();
 
    const successRate = useMemo(() => {
@@ -130,8 +161,9 @@ interface BillingProfile {
      }
    }, [profileId]);
  
-   const fetchProfileData = async () => {
-     setLoading(true);
+   /** `silent` refreshes in place, without swapping the page for its skeleton */
+   const fetchProfileData = async (silent = false) => {
+     if (!silent) setLoading(true);
      try {
        const { data: { user } } = await supabase.auth.getUser();
  
@@ -148,7 +180,7 @@ interface BillingProfile {
  
        const { data: ownedOrg } = await supabase
          .from("organizations")
-         .select("id, org_name, email, logo_url, paystack_secret_key")
+         .select("id, org_name, email, logo_url, paystack_connected")
          .eq("user_id", user.id)
          .maybeSingle();
  
@@ -166,7 +198,7 @@ interface BillingProfile {
            orgId = membership.org_id;
            const { data: memberOrg } = await supabase
              .from("organizations")
-             .select("id, org_name, email, logo_url, paystack_secret_key")
+             .select("id, org_name, email, logo_url, paystack_connected")
              .eq("id", membership.org_id)
              .maybeSingle();
  
@@ -362,20 +394,11 @@ interface BillingProfile {
      } catch (error: any) {
        console.error("Error fetching profile data:", error);
        toast.error(error.message || "Failed to load profile");
-       navigate("/dashboard/billing-profiles");
+       if (!silent) navigate("/dashboard/billing-profiles");
      } finally {
        setLoading(false);
      }
    };
- 
-    const copyProfileId = () => {
-      if (profile) {
-        navigator.clipboard.writeText(profile.profile_number || profile.id);
-        setCopiedId(true);
-        setTimeout(() => setCopiedId(false), 2000);
-        toast.success("Profile ID copied!");
-      }
-    };
  
    const handleSaveProfile = async () => {
      if (!profile) return;
@@ -420,7 +443,7 @@ interface BillingProfile {
        if (data.error) throw new Error(data.error);
  
        toast.success("Subscription cancelled successfully");
-       fetchProfileData();
+       fetchProfileData(true);
      } catch (error: any) {
        console.error("Error cancelling subscription:", error);
        toast.error(error.message || "Failed to cancel subscription");
@@ -449,7 +472,7 @@ interface BillingProfile {
        if (data.error) throw new Error(data.error);
  
        toast.success("Payment retry initiated");
-       fetchProfileData();
+       fetchProfileData(true);
      } catch (error: any) {
        console.error("Error retrying payment:", error);
        toast.error(error.message || "Failed to retry payment");
@@ -458,585 +481,625 @@ interface BillingProfile {
      }
    };
  
-   const formatCurrency = (amount: number) => `₦${amount.toLocaleString()}`;
- 
-   const getStatusBadge = (status: string) => {
-     const s = status.toLowerCase();
-     if (s === "active" || s === "success" || s === "successful") {
-       return <Badge className="bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 border-emerald-500/20 gap-1.5 font-medium px-2.5">
-         <div className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-         {status === "active" ? "Active" : "Success"}
-       </Badge>;
-     }
-     if (s === "cancelled" || s === "failed" || s === "payment_failed") {
-       return <Badge variant="destructive" className="bg-red-500/10 text-red-600 hover:bg-red-50/50 border-red-500/20 gap-1.5 font-medium px-2.5">
-         <div className="h-1.5 w-1.5 rounded-full bg-red-500" />
-         {s === "cancelled" ? "Cancelled" : "Failed"}
-       </Badge>;
-     }
-     return <Badge variant="secondary" className="font-medium px-2.5 capitalize">{status}</Badge>;
-   };
- 
-    if (loading) {
-      return (
-        <SidebarInset>
-          <PremiumLoader message="Loading billing profile..." />
-        </SidebarInset>
-      );
-    }
- 
-   if (!profile) {
-     return null;
-   }
- 
-   const activePlansCount = plans.filter((p) => p.status === "active").length;
-   const failedPlans = plans.filter((p) => p.status === "payment_failed");
- 
+  const formatCurrency = (amount: number) => `₦${amount.toLocaleString()}`;
+
+  const openEdit = () => {
+    if (!profile) return;
+    setEditName(profile.full_name || "");
+    setEditPhone(profile.phone_number || "");
+    setIsEditing(true);
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await fetchProfileData(true);
+    setRefreshing(false);
+  };
+
+  const confirmCancelPlan = async () => {
+    if (!cancelPlan) return;
+    await handleCancelSubscription(cancelPlan.subscriber_id, cancelPlan.paystack_subscription_code);
+    setCancelPlanOpen(false);
+  };
+
+  const confirmCancelAll = async () => {
+    setCancellingAll(true);
+    await handleCancelAllSubscriptions();
+    setCancellingAll(false);
+    setCancelAllOpen(false);
+  };
+
+  const header = (
+    <header
+      className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-1.5 border-b border-black/5 bg-[#f5f5f7]/80 px-3 backdrop-blur-xl backdrop-saturate-150 sm:gap-2 sm:px-4 dark:border-white/5 dark:bg-black/80"
+      style={{ fontFamily: APPLE_FONT }}
+    >
+      <SidebarTrigger className="shrink-0 opacity-50 transition-opacity hover:opacity-100" />
+      <button onClick={() => navigate("/dashboard/billing-profiles")} className={headerIconButton} aria-label="Back to billing profiles">
+        <ChevronLeft className="h-[18px] w-[18px]" />
+      </button>
+      <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-black dark:text-white">Billing Profile</h1>
+      {canWrite && profile && (
+        <button onClick={openEdit} className={headerSecondaryButton}>
+          <Pencil className="h-3.5 w-3.5" /> Edit
+        </button>
+      )}
+    </header>
+  );
+
+  if (loading) {
     return (
-      <SidebarInset className="flex-1 bg-[#F8FAFC]">
-           <header className="sticky top-0 z-50 flex h-16 shrink-0 items-center gap-4 border-b border-border/40 bg-white/80 backdrop-blur-md px-6">
-             <SidebarTrigger className="-ml-1" />
-             <div className="h-4 w-[1px] bg-border/60 mx-2" />
-             <div className="flex-1 flex items-center justify-between">
-               <div className="flex items-center gap-3">
-                 <Button 
-                   variant="ghost" 
-                   size="icon" 
-                   onClick={() => navigate("/dashboard/billing-profiles")}
-                   className="h-8 w-8 rounded-full hover:bg-slate-100"
-                 >
-                   <ArrowLeft className="h-4 w-4 text-slate-600" />
-                 </Button>
-                 <div>
-                   <h1 className="text-sm font-semibold text-slate-900 leading-none">Billing Profile</h1>
-                   <p className="text-[11px] text-slate-500 mt-1 uppercase tracking-wider">
-                     {profile.profile_number || profile.id.slice(0, 8)}
-                   </p>
-                 </div>
-               </div>
-
-               <div className="flex items-center gap-3">
-                 <div className="hidden md:flex flex-col items-end mr-4">
-                   <p className="text-[10px] text-slate-400 uppercase tracking-widest font-bold">Total Revenue</p>
-                   <p className="text-sm font-semibold text-slate-900">{formatCurrency(totalSpend)}</p>
-                 </div>
-                 {canWrite && !isEditing && (
-                   <Button 
-                     variant="outline" 
-                     size="sm"
-                     onClick={() => setIsEditing(true)}
-                     className="h-9 px-4 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-50 text-slate-700 shadow-sm transition-all"
-                   >
-                     <Edit2 className="h-3.5 w-3.5 mr-2 text-slate-400" />
-                     Manage Profile
-                   </Button>
-                 )}
-               </div>
-             </div>
-           </header>
- 
-           <main className="flex-1 overflow-auto bg-slate-50/50">
-             <div className="max-w-[1400px] mx-auto px-6 py-8 space-y-8">
-               
-               {/* Header Profile Section */}
-               <div className="flex flex-col md:flex-row gap-6 items-start">
-                 <div className="relative group">
-                   <div className="h-20 w-20 sm:h-24 sm:w-24 rounded-3xl bg-white flex items-center justify-center border-2 border-slate-100 shadow-premium overflow-hidden transition-transform duration-300 group-hover:scale-[1.02]">
-                      <SubscriberAvatar className="h-full w-full" />
-                   </div>
-                   <div className="absolute -bottom-1 -right-1 h-8 w-8 rounded-2xl bg-emerald-500 border-4 border-white shadow-lg flex items-center justify-center">
-                      <CheckCircle className="h-3.5 w-3.5 text-white" />
-                   </div>
-                 </div>
-
-                 <div className="flex-1 min-w-0 pt-2">
-                   <div className="flex flex-wrap items-center gap-3 mb-2">
-                     <h2 className="text-3xl font-bold text-slate-900 tracking-tight">
-                       {profile.full_name || "Unknown Customer"}
-                     </h2>
-                     <Badge className="bg-slate-900 text-white border-0 hover:bg-slate-800 text-[10px] px-2 py-0.5">
-                       CUSTOMER
-                     </Badge>
-                   </div>
-                   <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                     <div className="flex items-center gap-2 text-slate-500 hover:text-primary transition-colors cursor-pointer group" onClick={copyProfileId}>
-                       <Mail className="h-4 w-4 opacity-70" />
-                       <span className="text-sm font-medium">{profile.email}</span>
-                       <Copy className={`h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity ${copiedId ? 'text-emerald-500 opacity-100' : ''}`} />
-                     </div>
-                     {profile.phone_number && (
-                       <div className="flex items-center gap-2 text-slate-500">
-                         <Phone className="h-4 w-4 opacity-70" />
-                         <span className="text-sm font-medium">{profile.phone_number}</span>
-                       </div>
-                     )}
-                     <div className="flex items-center gap-2 text-slate-500">
-                       <Calendar className="h-4 w-4 opacity-70" />
-                       <span className="text-sm font-medium">Joined {new Date(profile.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                     </div>
-                   </div>
-                 </div>
-               </div>
- 
-               {/* Stats Grid */}
-               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-                 <Card className="glass-card border-white/40 shadow-premium">
-                   <CardContent className="p-5 flex items-center gap-4">
-                     <div className="h-11 w-11 rounded-2xl bg-slate-50 text-slate-900 flex items-center justify-center shrink-0 border border-slate-100">
-                       <Wallet className="h-5 w-5" />
-                     </div>
-                     <div>
-                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-none mb-1.5">Lifetime Value</p>
-                       <p className="text-xl font-bold text-slate-900 leading-none">{formatCurrency(totalSpend)}</p>
-                     </div>
-                   </CardContent>
-                 </Card>
- 
-                 <Card className="glass-card border-white/40 shadow-premium">
-                   <CardContent className="p-5 flex items-center gap-4">
-                     <div className="h-11 w-11 rounded-2xl bg-slate-50 text-slate-900 flex items-center justify-center shrink-0 border border-slate-100">
-                       <CreditCard className="h-5 w-5" />
-                     </div>
-                     <div>
-                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-none mb-1.5">Subscriptions</p>
-                       <p className="text-xl font-bold text-slate-900 leading-none">{plans.length}</p>
-                     </div>
-                   </CardContent>
-                 </Card>
- 
-                 <Card className="glass-card border-white/40 shadow-premium">
-                   <CardContent className="p-5 flex items-center gap-4">
-                     <div className="h-11 w-11 rounded-2xl bg-slate-50 text-slate-900 flex items-center justify-center shrink-0 border border-slate-100">
-                       <Activity className="h-5 w-5" />
-                     </div>
-                     <div>
-                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-none mb-1.5">Success Rate</p>
-                       <div className="flex items-center gap-2">
-                         <p className="text-xl font-bold text-slate-900">{successRate}%</p>
-                         <div className="h-1 w-12 bg-slate-100 rounded-full overflow-hidden">
-                           <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${successRate}%` }} />
-                         </div>
-                       </div>
-                     </div>
-                   </CardContent>
-                 </Card>
- 
-                 <Card className="glass-card border-white/40 shadow-premium">
-                   <CardContent className="p-5 flex items-center gap-4">
-                     <div className="h-11 w-11 rounded-2xl bg-slate-50 text-slate-900 flex items-center justify-center shrink-0 border border-slate-100">
-                       <History className="h-5 w-5" />
-                     </div>
-                     <div>
-                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-none mb-1.5">Total Payments</p>
-                       <p className="text-xl font-bold text-slate-900 leading-none">{transactions.length}</p>
-                     </div>
-                   </CardContent>
-                 </Card>
-               </div>
- 
-               <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                 {/* Left Column: Details & Actions */}
-                 <div className="lg:col-span-1 space-y-6">
-                   {/* Information Card */}
-                   <Card className="glass-card border-white/40 shadow-premium overflow-hidden">
-                     <CardHeader className="p-6 pb-2">
-                       <CardTitle className="text-sm font-bold flex items-center gap-2 text-slate-800">
-                         <Info className="h-4 w-4 text-slate-400" />
-                         Profile Information
-                       </CardTitle>
-                     </CardHeader>
-                     <CardContent className="p-6 pt-2 space-y-5">
-                       {isEditing ? (
-                         <div className="space-y-4">
-                           <div>
-                             <Label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 block">Full Name</Label>
-                             <Input
-                               value={editName}
-                               onChange={(e) => setEditName(e.target.value)}
-                               className="h-10 bg-slate-50 border-slate-200 focus:ring-primary/20"
-                             />
-                           </div>
-                           <div>
-                             <Label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 block">Phone Number</Label>
-                             <Input
-                               value={editPhone}
-                               onChange={(e) => setEditPhone(e.target.value)}
-                               className="h-10 bg-slate-50 border-slate-200 focus:ring-primary/20"
-                             />
-                           </div>
-                           <div className="flex gap-2 pt-2">
-                             <Button onClick={handleSaveProfile} disabled={saving} className="flex-1 bg-slate-900 text-white hover:bg-slate-800">
-                               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-                               Save
-                             </Button>
-                             <Button
-                               variant="outline"
-                               onClick={() => setIsEditing(false)}
-                               className="flex-1"
-                             >
-                               Cancel
-                             </Button>
-                           </div>
-                         </div>
-                       ) : (
-                         <div className="space-y-4 pt-2">
-                            <div className="group cursor-default">
-                               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-2">Display Name</p>
-                               <p className="text-sm font-semibold text-slate-700">{profile.full_name || "—"}</p>
-                            </div>
-                            <div className="group cursor-default">
-                               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-2">Contact Email</p>
-                               <p className="text-sm font-semibold text-slate-700">{profile.email}</p>
-                            </div>
-                            <div className="group cursor-default">
-                               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-2">Phone</p>
-                               <p className="text-sm font-semibold text-slate-700">{profile.phone_number || "—"}</p>
-                            </div>
-                            <div className="group cursor-default pt-2 border-t border-slate-100">
-                               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-2">Profile Reference</p>
-                               <code className="text-[11px] bg-slate-50 text-slate-500 px-2 py-1 rounded border border-slate-100">
-                                 {profile.id}
-                               </code>
-                            </div>
-                         </div>
-                       )}
-                     </CardContent>
-                   </Card>
-
-                   {/* Actions Card */}
-                   {canWrite && (
-                     <Card className="glass-card border-white/40 shadow-premium overflow-hidden">
-                       <CardHeader className="p-6 pb-2">
-                         <CardTitle className="text-sm font-bold flex items-center gap-2 text-slate-800">
-                           <Shield className="h-4 w-4 text-slate-400" />
-                           Internal Controls
-                         </CardTitle>
-                       </CardHeader>
-                       <CardContent className="p-6 pt-4 space-y-3">
-                         <Button 
-                           variant="outline" 
-                           className="w-full justify-start h-11 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-50 text-slate-700 gap-3 group transition-all"
-                           onClick={() => {
-                             toast.success("Synchronizing audit trails...");
-                             setTimeout(() => fetchProfileData(), 1500);
-                           }}
-                         >
-                           <RefreshCw className="h-4 w-4 text-slate-400 group-hover:rotate-180 transition-transform duration-500" />
-                           Force Data Sync
-                         </Button>
-                         
-                         <Button 
-                           variant="outline" 
-                           className="w-full justify-start h-11 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-50 text-slate-700 gap-3 transition-all"
-                           onClick={() => {
-                             toast.info("Statement generator is preparing...");
-                           }}
-                         >
-                           <Mail className="h-4 w-4 text-slate-900" />
-                           Send Financial Statement
-                         </Button>
-
-                         {activePlansCount > 0 && (
-                           <AlertDialog>
-                             <AlertDialogTrigger asChild>
-                               <Button 
-                                 variant="ghost" 
-                                 className="w-full justify-start h-11 text-xs font-semibold hover:bg-red-50 text-red-600 gap-3 transition-all"
-                               >
-                                 <XCircle className="h-4 w-4 text-red-500" />
-                                 Terminate All Subscriptions
-                               </Button>
-                             </AlertDialogTrigger>
-                             <AlertDialogContent className="rounded-2xl border-red-100 shadow-2xl">
-                               <AlertDialogHeader>
-                                 <AlertDialogTitle className="text-xl font-bold text-slate-900">Immediate Termination?</AlertDialogTitle>
-                                 <AlertDialogDescription className="text-slate-500">
-                                   You are about to cancel <strong>{activePlansCount} active subscriptions</strong>. This will stop all future billing immediately. This action is logged for compliance.
-                                 </AlertDialogDescription>
-                               </AlertDialogHeader>
-                               <AlertDialogFooter className="mt-4">
-                                 <AlertDialogCancel className="rounded-xl border-slate-200">Abandon Action</AlertDialogCancel>
-                                 <AlertDialogAction onClick={handleCancelAllSubscriptions} className="rounded-xl bg-red-600 hover:bg-red-700 text-white">
-                                   Confirm Termination
-                                 </AlertDialogAction>
-                               </AlertDialogFooter>
-                             </AlertDialogContent>
-                           </AlertDialog>
-                         )}
-                       </CardContent>
-                     </Card>
-                   )}
-                 </div>
-
-                 {/* Right Column: Dynamic Data Tabs */}
-                 <div className="lg:col-span-2 space-y-6">
-                   <Tabs defaultValue="plans" className="w-full">
-                     <div className="flex items-center justify-between mb-4 border-b border-slate-200">
-                       <TabsList className="bg-transparent h-auto p-0 gap-8">
-                         <TabsTrigger 
-                           value="plans" 
-                           className="bg-transparent border-b-2 border-transparent rounded-none data-[state=active]:border-primary data-[state=active]:bg-transparent px-1 pb-4 text-xs font-bold uppercase tracking-wider text-slate-400 data-[state=active]:text-slate-900 transition-all"
-                         >
-                           Subscription Ledger
-                         </TabsTrigger>
-                         <TabsTrigger 
-                           value="transactions" 
-                           className="bg-transparent border-b-2 border-transparent rounded-none data-[state=active]:border-primary data-[state=active]:bg-transparent px-1 pb-4 text-xs font-bold uppercase tracking-wider text-slate-400 data-[state=active]:text-slate-900 transition-all"
-                         >
-                           Payment History
-                         </TabsTrigger>
-                         <TabsTrigger 
-                           value="spend" 
-                           className="bg-transparent border-b-2 border-transparent rounded-none data-[state=active]:border-primary data-[state=active]:bg-transparent px-1 pb-4 text-xs font-bold uppercase tracking-wider text-slate-400 data-[state=active]:text-slate-900 transition-all"
-                         >
-                           Revenue Analysis
-                         </TabsTrigger>
-                       </TabsList>
-                     </div>
- 
-                     <TabsContent value="plans" className="mt-0 focus-visible:outline-none">
-                       <Card className="glass-card border-white/40 shadow-premium overflow-hidden">
-                         <CardContent className="p-0">
-                           {plans.length === 0 ? (
-                             <div className="text-center py-16 px-6">
-                               <div className="h-16 w-16 rounded-full bg-slate-50 flex items-center justify-center mx-auto mb-4 border border-slate-100">
-                                 <CreditCard className="h-8 w-8 text-slate-200" />
-                               </div>
-                               <h3 className="text-sm font-semibold text-slate-900 mb-1">No Subscription Activity</h3>
-                               <p className="text-xs text-slate-500">This customer hasn't enrolled in any plans yet.</p>
-                             </div>
-                           ) : (
-                             <div className="premium-table-container">
-                               <Table className="premium-table">
-                                 <TableHeader>
-                                   <TableRow className="hover:bg-transparent border-0">
-                                     <TableHead className="w-[200px]">Product / Plan</TableHead>
-                                     <TableHead>Amount</TableHead>
-                                     <TableHead>Status</TableHead>
-                                     <TableHead>Next Bill</TableHead>
-                                     {canWrite && <TableHead className="text-right">Actions</TableHead>}
-                                   </TableRow>
-                                 </TableHeader>
-                                 <TableBody>
-                                   {plans.map((plan) => (
-                                     <TableRow key={plan.subscriber_id} className="border-b border-slate-50 last:border-0 group">
-                                       <TableCell className="py-4">
-                                         <div>
-                                           <p className="font-semibold text-slate-800 text-sm">{plan.name}</p>
-                                           <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wider mt-1">{plan.interval}</p>
-                                         </div>
-                                       </TableCell>
-                                       <TableCell className="font-semibold text-slate-900 py-4">
-                                         {formatCurrency(plan.amount)}
-                                       </TableCell>
-                                       <TableCell className="py-4">
-                                         {getStatusBadge(plan.status)}
-                                       </TableCell>
-                                       <TableCell className="text-slate-500 text-xs py-4">
-                                         {plan.next_payment_date
-                                           ? new Date(plan.next_payment_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-                                           : "Manual"}
-                                       </TableCell>
-                                       {canWrite && (
-                                         <TableCell className="text-right py-4">
-                                           <div className="flex justify-end gap-1.5">
-                                             {plan.status === "payment_failed" && (
-                                               <Button
-                                                 variant="outline"
-                                                 size="sm"
-                                                 disabled={retryingPayment === plan.subscriber_id}
-                                                 onClick={() => handleRetryPayment(plan.subscriber_id)}
-                                                 className="h-8 text-[11px] font-bold border-emerald-200 bg-emerald-50/50 text-emerald-700 hover:bg-emerald-600 hover:text-white transition-all"
-                                               >
-                                                 {retryingPayment === plan.subscriber_id ? (
-                                                   <Loader2 className="h-3 w-3 animate-spin" />
-                                                 ) : (
-                                                   <RefreshCw className="h-3 w-3 mr-1.5" />
-                                                 )}
-                                                 Retry
-                                               </Button>
-                                             )}
-                                             {plan.status === "active" && plan.paystack_subscription_code && (
-                                               <AlertDialog>
-                                                 <AlertDialogTrigger asChild>
-                                                   <Button
-                                                     variant="ghost"
-                                                     size="sm"
-                                                     disabled={cancellingSubscription === plan.subscriber_id}
-                                                     className="h-8 text-[11px] font-bold text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
-                                                   >
-                                                     {cancellingSubscription === plan.subscriber_id ? (
-                                                       <Loader2 className="h-3 w-3 animate-spin" />
-                                                     ) : (
-                                                       <XCircle className="h-3 w-3 mr-1.5" />
-                                                     )}
-                                                     Cancel
-                                                   </Button>
-                                                 </AlertDialogTrigger>
-                                                 <AlertDialogContent className="rounded-2xl shadow-2xl">
-                                                   <AlertDialogHeader>
-                                                     <AlertDialogTitle className="text-xl font-extrabold">End Subscription?</AlertDialogTitle>
-                                                     <AlertDialogDescription className="text-slate-500">
-                                                       You are cancelling "{plan.name}". Service access will be revoked at the end of the billing cycle.
-                                                     </AlertDialogDescription>
-                                                   </AlertDialogHeader>
-                                                   <AlertDialogFooter className="mt-4">
-                                                     <AlertDialogCancel className="rounded-xl">Keep it Active</AlertDialogCancel>
-                                                     <AlertDialogAction
-                                                       onClick={() =>
-                                                         handleCancelSubscription(
-                                                           plan.subscriber_id,
-                                                           plan.paystack_subscription_code
-                                                         )
-                                                        }
-                                                       className="rounded-xl bg-red-600 hover:bg-red-700"
-                                                     >
-                                                       Confirm Cancellation
-                                                     </AlertDialogAction>
-                                                   </AlertDialogFooter>
-                                                 </AlertDialogContent>
-                                               </AlertDialog>
-                                             )}
-                                             <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-slate-600 opacity-0 group-hover:opacity-100 transition-opacity">
-                                               <ArrowUpRight className="h-3.5 w-3.5" />
-                                             </Button>
-                                           </div>
-                                         </TableCell>
-                                       )}
-                                     </TableRow>
-                                   ))}
-                                 </TableBody>
-                               </Table>
-                             </div>
-                           )}
-                         </CardContent>
-                       </Card>
-                     </TabsContent>
- 
-                     <TabsContent value="transactions" className="mt-0 focus-visible:outline-none">
-                       <Card className="glass-card border-white/40 shadow-premium overflow-hidden">
-                         <CardHeader className="p-5 border-b border-slate-100 flex flex-row items-center justify-between">
-                           <div>
-                              <CardTitle className="text-xs font-extrabold uppercase tracking-widest text-slate-400">Verified History</CardTitle>
-                           </div>
-                           <div className="flex items-center gap-2">
-                              <Button variant="ghost" size="sm" className="h-8 text-[10px] font-bold text-slate-500">
-                                <Filter className="h-3 w-3 mr-1.5" /> Filter
-                              </Button>
-                              <Button variant="ghost" size="sm" className="h-8 text-[10px] font-bold text-slate-500">
-                                <Search className="h-3 w-3 mr-1.5" /> Search
-                              </Button>
-                           </div>
-                         </CardHeader>
-                         <CardContent className="p-0">
-                           {transactions.length === 0 ? (
-                             <div className="text-center py-16 px-6">
-                               <History className="h-12 w-12 text-slate-200 mx-auto mb-4" />
-                               <h3 className="text-sm font-semibold text-slate-900 mb-1">No Transaction Logs</h3>
-                               <p className="text-xs text-slate-500">All payment records for this profile will appear here.</p>
-                             </div>
-                           ) : (
-                             <div className="premium-table-container">
-                               <Table className="premium-table">
-                                 <TableHeader>
-                                   <TableRow className="hover:bg-transparent border-0">
-                                     <TableHead>Execution Date</TableHead>
-                                     <TableHead>Amount</TableHead>
-                                     <TableHead>Status</TableHead>
-                                     <TableHead>Ref / Trace ID</TableHead>
-                                   </TableRow>
-                                 </TableHeader>
-                                 <TableBody>
-                                   {transactions.map((tx) => (
-                                     <TableRow key={tx.id} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/50">
-                                       <TableCell className="py-4">
-                                         <div>
-                                           <p className="text-sm font-semibold text-slate-700 leading-none">
-                                             {new Date(tx.paid_at || tx.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                                           </p>
-                                           <p className="text-[10px] text-slate-400 font-medium mt-1 uppercase tracking-wider">
-                                             {new Date(tx.paid_at || tx.created_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-                                           </p>
-                                         </div>
-                                       </TableCell>
-                                       <TableCell className="font-semibold text-slate-900 py-4">
-                                         {formatCurrency(tx.amount)}
-                                       </TableCell>
-                                       <TableCell className="py-4">
-                                         {getStatusBadge(tx.status)}
-                                       </TableCell>
-                                       <TableCell className="py-4">
-                                         <div className="flex items-center gap-2">
-                                           <code className="text-[10px] bg-slate-50 text-slate-500 px-2 py-1 rounded border border-slate-100">
-                                             {tx.paystack_reference?.slice(0, 12)}...
-                                           </code>
-                                           <Button variant="ghost" size="icon" className="h-6 w-6 text-slate-300 hover:text-slate-500">
-                                             <Copy className="h-3 w-3" />
-                                           </Button>
-                                         </div>
-                                       </TableCell>
-                                     </TableRow>
-                                   ))}
-                                 </TableBody>
-                               </Table>
-                             </div>
-                           )}
-                         </CardContent>
-                       </Card>
-                     </TabsContent>
- 
-                     <TabsContent value="spend" className="mt-0 focus-visible:outline-none">
-                       <Card className="glass-card border-white/40 shadow-premium overflow-hidden">
-                         <CardContent className="p-0">
-                           {Object.keys(spendByPlan).length === 0 ? (
-                             <div className="text-center py-16 px-6">
-                               <DollarSign className="h-12 w-12 text-slate-200 mx-auto mb-4" />
-                               <h3 className="text-sm font-semibold text-slate-900 mb-1">No Revenue Data</h3>
-                               <p className="text-xs text-slate-500">Payment analysis will populate once transactions occur.</p>
-                             </div>
-                           ) : (
-                             <div className="premium-table-container">
-                               <Table className="premium-table">
-                                 <TableHeader>
-                                   <TableRow className="hover:bg-transparent border-0">
-                                     <TableHead>Revenue Stream</TableHead>
-                                     <TableHead className="text-right">Lifetime Attribution</TableHead>
-                                   </TableRow>
-                                 </TableHeader>
-                                 <TableBody>
-                                   {Object.entries(spendByPlan).map(([planName, amount]) => (
-                                     <TableRow key={planName} className="border-b border-slate-50 last:border-0">
-                                       <TableCell className="py-4">
-                                         <div className="flex items-center gap-3">
-                                            <div className="h-8 w-8 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center">
-                                               <Wallet className="h-4 w-4 text-slate-400" />
-                                            </div>
-                                            <span className="font-semibold text-slate-700 text-sm">{planName}</span>
-                                         </div>
-                                       </TableCell>
-                                       <TableCell className="text-right font-bold text-slate-900 py-4">
-                                         {formatCurrency(amount)}
-                                       </TableCell>
-                                     </TableRow>
-                                   ))}
-                                   <TableRow className="bg-slate-900/5 hover:bg-slate-900/5 transition-none">
-                                     <TableCell className="py-4 font-bold text-slate-900">Aggregate Total</TableCell>
-                                     <TableCell className="text-right font-bold text-slate-900 py-4 text-lg">
-                                       {formatCurrency(totalSpend)}
-                                     </TableCell>
-                                   </TableRow>
-                                 </TableBody>
-                               </Table>
-                             </div>
-                           )}
-                         </CardContent>
-                       </Card>
-                     </TabsContent>
-                   </Tabs>
-                 </div>
-               </div>
-             </div>
-           </main>
+      <SidebarInset>
+        {header}
+        <PremiumLoader message="Loading billing profile..." />
       </SidebarInset>
     );
- }
+  }
+
+  if (!profile) {
+    return null;
+  }
+
+  const activePlansCount = plans.filter((p) => p.status === "active").length;
+  const failedPayments = transactions.filter((tx) => !isSuccessful(tx.status)).length;
+  const spendRows = Object.entries(spendByPlan).sort((a, b) => b[1] - a[1]);
+  const paymentSearch = paymentQuery.trim().toLowerCase();
+  const matchingPayments = paymentSearch
+    ? transactions.filter(
+        (tx) =>
+          tx.plan_name.toLowerCase().includes(paymentSearch) ||
+          tx.paystack_reference?.toLowerCase().includes(paymentSearch) ||
+          tx.status.toLowerCase().includes(paymentSearch),
+      )
+    : transactions;
+  const shownPayments = matchingPayments.slice(0, visiblePayments);
+  const morePayments = matchingPayments.length - shownPayments.length;
+
+  return (
+    <SidebarInset className="flex-1 flex flex-col">
+      {header}
+
+      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-black" style={{ fontFamily: APPLE_FONT }}>
+        <div className={pageInner}>
+          {/* ── Who this is ───────────────────────────────────────── */}
+          <section className={cn(card, "p-5 sm:p-6")}>
+            <div className="flex items-center gap-4">
+              <SubscriberAvatar className="h-14 w-14 shrink-0 overflow-hidden rounded-[18px] ring-1 ring-black/[0.06] sm:h-16 sm:w-16" />
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-[20px] font-semibold tracking-[-0.02em] text-black sm:text-[24px] dark:text-white">
+                  {profile.full_name || "Unnamed customer"}
+                </h2>
+                <p className="mt-0.5 truncate text-[13px] text-black/50 dark:text-white/45">{profile.email}</p>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <MetaChip icon={Hash} label={profile.profile_number || profile.id.slice(0, 8)} copyValue={profile.profile_number || profile.id} copyLabel="Copy profile ID" />
+              {profile.phone_number && <MetaChip icon={Phone} label={profile.phone_number} href={`tel:${profile.phone_number}`} />}
+              <MetaChip icon={Calendar} label={`Joined ${formatDate(profile.created_at)}`} />
+            </div>
+          </section>
+
+          {/* ── Figures ───────────────────────────────────────────── */}
+          <div className="stagger-rows grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Kpi
+              label="Lifetime value"
+              value={<AnimatedNumber value={totalSpend} format={formatNairaCompact} />}
+              detail={totalSpend >= 10_000 ? formatCurrency(totalSpend) : "All payments"}
+            />
+            <Kpi label="Subscriptions" value={<AnimatedNumber value={plans.length} />} detail={`${activePlansCount} active`} />
+            <Kpi
+              label="Success rate"
+              value={<AnimatedNumber value={successRate} format={(v) => `${Math.round(v)}%`} />}
+              detail={
+                <span className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10" aria-hidden="true">
+                  <span className="bar-grow block h-full rounded-full bg-emerald-500" style={{ width: `${successRate}%` }} />
+                </span>
+              }
+            />
+            <Kpi
+              label="Payments"
+              value={<AnimatedNumber value={transactions.length} />}
+              detail={failedPayments > 0 ? `${failedPayments} failed` : "None failed"}
+            />
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-3 lg:items-start">
+            {/* ── Activity (first on phones) ─────────────────────── */}
+            <div className="min-w-0 space-y-3 lg:order-2 lg:col-span-2">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <SegmentedControl<DetailTab> label="Profile section" value={tab} onChange={setTab} options={DETAIL_TABS} className="self-start" />
+                {tab === "payments" && transactions.length > 5 && (
+                  <div className="relative min-w-0 sm:w-56">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-black/35 dark:text-white/35" />
+                    <input
+                      type="search"
+                      value={paymentQuery}
+                      onChange={(e) => {
+                        setPaymentQuery(e.target.value);
+                        setVisiblePayments(PAYMENTS_PAGE);
+                      }}
+                      placeholder="Search payments"
+                      aria-label="Search payments"
+                      className="h-9 w-full rounded-full bg-white pl-8 pr-3 text-base text-black shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_0.5px_rgba(0,0,0,0.08)] outline-none transition-[box-shadow] duration-150 ease-apple placeholder:text-black/35 focus:shadow-[0_0_0_3px_hsl(var(--accent)/0.18),0_0_0_1px_hsl(var(--accent)/0.5)] sm:text-[13px] dark:bg-[#1c1c1e] dark:text-white"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div key={tab} className={cn(card, "animate-rise-in overflow-hidden")}>
+                {tab === "subscriptions" &&
+                  (plans.length === 0 ? (
+                    <PanelEmpty icon={CreditCard} title="No subscriptions" message="This customer hasn't subscribed to a plan yet." />
+                  ) : (
+                    <ul className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                      {plans.map((plan) => {
+                        const canRetry = canWrite && plan.status === "payment_failed";
+                        const canCancel = canWrite && plan.status === "active" && !!plan.paystack_subscription_code;
+                        return (
+                          <li key={plan.subscriber_id} className="px-4 py-4 sm:px-5">
+                            <div className="flex items-start gap-3">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-accent/10 text-accent">
+                                <CreditCard className="h-4 w-4" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start justify-between gap-3">
+                                  <p className="truncate text-[14px] font-semibold text-black dark:text-white">{plan.name}</p>
+                                  <p className="shrink-0 text-[14px] font-semibold text-black tabular-nums dark:text-white">{formatCurrency(plan.amount)}</p>
+                                </div>
+                                <div className="mt-1 flex items-center justify-between gap-3">
+                                  <p className="min-w-0 truncate text-[12px] text-black/45 dark:text-white/45">
+                                    <span className="capitalize">{plan.interval}</span>
+                                    {" · "}
+                                    {plan.next_payment_date ? `Next bill ${formatDate(plan.next_payment_date)}` : "No next bill"}
+                                  </p>
+                                  <StatusPill status={plan.status} />
+                                </div>
+                                {(canRetry || canCancel) && (
+                                  <div className="mt-3 flex flex-wrap gap-2">
+                                    {canRetry && (
+                                      <button
+                                        onClick={() => handleRetryPayment(plan.subscriber_id)}
+                                        disabled={retryingPayment === plan.subscriber_id}
+                                        className={cn(rowActionButton, "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400")}
+                                      >
+                                        {retryingPayment === plan.subscriber_id ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <RefreshCw className="h-3.5 w-3.5" />
+                                        )}
+                                        Retry payment
+                                      </button>
+                                    )}
+                                    {canCancel && (
+                                      <button
+                                        onClick={() => {
+                                          setCancelPlan(plan);
+                                          setCancelPlanOpen(true);
+                                        }}
+                                        disabled={cancellingSubscription === plan.subscriber_id}
+                                        className={cn(rowActionButton, "bg-black/[0.04] text-black/60 hover:bg-red-500/10 hover:text-red-600 dark:bg-white/[0.06] dark:text-white/60")}
+                                      >
+                                        {cancellingSubscription === plan.subscriber_id ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <XCircle className="h-3.5 w-3.5" />
+                                        )}
+                                        Cancel subscription
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ))}
+
+                {tab === "payments" &&
+                  (matchingPayments.length === 0 ? (
+                    <PanelEmpty
+                      icon={paymentSearch ? Search : History}
+                      title={paymentSearch ? "No payments match" : "No payments yet"}
+                      message={paymentSearch ? "Try a plan name or a reference." : "Every payment from this customer will appear here."}
+                    />
+                  ) : (
+                    <>
+                      <ul className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                        {shownPayments.map((tx) => (
+                          <PaymentRow key={tx.id} tx={tx} amount={formatCurrency(tx.amount)} />
+                        ))}
+                      </ul>
+                      {morePayments > 0 && (
+                        <button
+                          onClick={() => setVisiblePayments((count) => count + PAYMENTS_PAGE)}
+                          className="w-full border-t border-black/[0.05] py-3 text-[13px] font-medium text-accent transition-colors hover:bg-black/[0.02] dark:border-white/[0.06]"
+                        >
+                          Show {Math.min(PAYMENTS_PAGE, morePayments)} more
+                        </button>
+                      )}
+                    </>
+                  ))}
+
+                {tab === "revenue" &&
+                  (spendRows.length === 0 ? (
+                    <PanelEmpty icon={Wallet} title="No revenue yet" message="A breakdown by plan appears once this customer has paid." />
+                  ) : (
+                    <>
+                      <ul className="space-y-4 p-4 sm:p-5">
+                        {spendRows.map(([planName, amount]) => {
+                          const share = totalSpend > 0 ? amount / totalSpend : 0;
+                          return (
+                            <li key={planName}>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <p className="truncate text-[13px] font-medium text-black dark:text-white">{planName}</p>
+                                <p className="shrink-0 text-[13px] font-semibold text-black tabular-nums dark:text-white">
+                                  {formatCurrency(amount)}
+                                  <span className="ml-1.5 text-[11px] font-normal text-black/35 dark:text-white/35">{Math.round(share * 100)}%</span>
+                                </p>
+                              </div>
+                              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/[0.05] dark:bg-white/10" aria-hidden="true">
+                                <div className="bar-grow h-full rounded-full bg-accent" style={{ width: `${Math.max(share * 100, 1.5)}%` }} />
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      <div className="flex items-center justify-between border-t border-black/[0.05] px-4 py-3.5 sm:px-5 dark:border-white/[0.06]">
+                        <p className="text-[13px] font-medium text-black/55 dark:text-white/50">Total</p>
+                        <p className="text-[16px] font-semibold text-black tabular-nums dark:text-white">{formatCurrency(totalSpend)}</p>
+                      </div>
+                    </>
+                  ))}
+              </div>
+            </div>
+
+            {/* ── Details and actions ────────────────────────────── */}
+            <div className="min-w-0 space-y-3 lg:order-1">
+              <section className={cn(card, "overflow-hidden")}>
+                <div className="flex items-center justify-between px-4 pb-1 pt-4 sm:px-5">
+                  <h3 className="text-[13px] font-semibold text-black dark:text-white">Details</h3>
+                  {canWrite && (
+                    <button onClick={openEdit} className="text-[12px] font-medium text-accent hover:underline">
+                      Edit
+                    </button>
+                  )}
+                </div>
+                <dl className="divide-y divide-black/[0.05] px-4 sm:px-5 dark:divide-white/[0.06]">
+                  <DetailRow label="Name" value={profile.full_name || "—"} />
+                  <DetailRow label="Email" value={profile.email} copyValue={profile.email} />
+                  <DetailRow label="Phone" value={profile.phone_number || "—"} />
+                  <DetailRow label="Profile ID" value={`#${profile.profile_number || "—"}`} copyValue={profile.profile_number || undefined} />
+                  <DetailRow label="Reference" value={profile.id} copyValue={profile.id} mono />
+                </dl>
+              </section>
+
+              {canWrite && (
+                <section className={cn(card, "overflow-hidden")}>
+                  <h3 className="px-4 pb-1 pt-4 text-[13px] font-semibold text-black sm:px-5 dark:text-white">Actions</h3>
+                  <div className="p-1.5">
+                    <ActionRow icon={RefreshCw} label="Refresh data" onClick={handleRefresh} busy={refreshing} />
+                    <ActionRow icon={Mail} label="Email statement" onClick={() => toast.info("Statement generator is preparing...")} />
+                    {activePlansCount > 0 && (
+                      <ActionRow icon={XCircle} label="Cancel all subscriptions" onClick={() => setCancelAllOpen(true)} destructive />
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {/* ── Edit ─────────────────────────────────────────────────── */}
+      <Dialog open={isEditing} onOpenChange={(open) => !saving && setIsEditing(open)}>
+        <DialogContent sheetOnMobile className="sm:max-w-[420px] dark:bg-[#1c1c1e]" style={{ fontFamily: APPLE_FONT }}>
+          <DialogTitle className={sheetTitleClass}>Edit profile</DialogTitle>
+          <DialogDescription className={cn(sheetDescriptionClass, "truncate")}>{profile.email}</DialogDescription>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSaveProfile();
+            }}
+            className="mt-6 space-y-4"
+          >
+            <div className="space-y-1.5">
+              <label htmlFor="profile-name" className={sheetLabelClass}>
+                Full name
+              </label>
+              <input id="profile-name" value={editName} onChange={(e) => setEditName(e.target.value)} autoComplete="off" className={sheetFieldClass} />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="profile-phone" className={sheetLabelClass}>
+                Phone number
+              </label>
+              <input
+                id="profile-phone"
+                type="tel"
+                inputMode="tel"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                autoComplete="off"
+                className={sheetFieldClass}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-2">
+              <button type="button" onClick={() => setIsEditing(false)} disabled={saving} className={secondaryActionClass}>
+                Cancel
+              </button>
+              <button type="submit" disabled={saving} className={cn(primaryActionClass, "h-11 rounded-[12px] text-[14px]")}>
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />} Save
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Cancel one subscription ──────────────────────────────── */}
+      <AlertDialog open={cancelPlanOpen} onOpenChange={(open) => !cancellingSubscription && setCancelPlanOpen(open)}>
+        <AlertDialogContent className="sm:max-w-[400px]" style={{ fontFamily: APPLE_FONT }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[17px] tracking-[-0.01em]">Cancel {cancelPlan?.name}?</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] leading-relaxed">
+              Future billing stops, and service access ends at the end of the current billing cycle.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-2 gap-2 sm:gap-0">
+            <AlertDialogCancel disabled={!!cancellingSubscription} className="h-11 rounded-[12px] sm:h-10">
+              Keep subscription
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                confirmCancelPlan();
+              }}
+              disabled={!!cancellingSubscription}
+              className="h-11 rounded-[12px] bg-red-600 text-white hover:bg-red-600/90 sm:h-10"
+            >
+              {cancellingSubscription && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Cancel subscription
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ── Cancel everything ────────────────────────────────────── */}
+      <AlertDialog open={cancelAllOpen} onOpenChange={(open) => !cancellingAll && setCancelAllOpen(open)}>
+        <AlertDialogContent className="sm:max-w-[400px]" style={{ fontFamily: APPLE_FONT }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[17px] tracking-[-0.01em]">Cancel all subscriptions?</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] leading-relaxed">
+              You are about to cancel{" "}
+              <strong className="font-semibold text-black/75 dark:text-white/75">
+                {activePlansCount} active subscription{activePlansCount === 1 ? "" : "s"}
+              </strong>
+              . This will stop all future billing immediately. This action is logged for compliance.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-2 gap-2 sm:gap-0">
+            <AlertDialogCancel disabled={cancellingAll} className="h-11 rounded-[12px] sm:h-10">
+              Keep them
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                confirmCancelAll();
+              }}
+              disabled={cancellingAll}
+              className="h-11 rounded-[12px] bg-red-600 text-white hover:bg-red-600/90 sm:h-10"
+            >
+              {cancellingAll && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Cancel all
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </SidebarInset>
+  );
+}
+
+// ── Pieces ────────────────────────────────────────────────────────────────
+
+function Kpi({ label, value, detail }: { label: string; value: React.ReactNode; detail: React.ReactNode }) {
+  return (
+    <div className={cn(card, "min-w-0 px-4 py-4 sm:px-5")}>
+      <p className="mb-2.5 truncate text-[11px] font-medium uppercase tracking-[0.05em] text-black/45 dark:text-white/40">{label}</p>
+      <p className="truncate text-[22px] font-semibold leading-none tracking-[-0.02em] text-black tabular-nums sm:text-[24px] dark:text-white">{value}</p>
+      <div className="mt-1.5 truncate text-[11px] text-black/35 tabular-nums dark:text-white/35">{detail}</div>
+    </div>
+  );
+}
+
+function StatusPill({ status }: { status: string }) {
+  const s = status.toLowerCase();
+  const tone =
+    s === "active" || isSuccessful(s)
+      ? "good"
+      : s === "failed" || s === "payment_failed"
+        ? "bad"
+        : "neutral";
+  const label = s === "active" ? "Active" : isSuccessful(s) ? "Paid" : s === "payment_failed" ? "Payment failed" : s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium",
+        tone === "good" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+        tone === "bad" && "bg-red-500/10 text-red-600 dark:text-red-400",
+        tone === "neutral" && "bg-black/[0.05] text-black/50 dark:bg-white/[0.08] dark:text-white/50",
+      )}
+    >
+      <span
+        className={cn(
+          "h-1.5 w-1.5 rounded-full",
+          tone === "good" && "bg-emerald-500",
+          tone === "bad" && "bg-red-500",
+          tone === "neutral" && "bg-black/25 dark:bg-white/30",
+        )}
+      />
+      {label}
+    </span>
+  );
+}
+
+function MetaChip({
+  icon: Icon,
+  label,
+  copyValue,
+  copyLabel,
+  href,
+}: {
+  icon: React.ElementType;
+  label: string;
+  copyValue?: string;
+  copyLabel?: string;
+  href?: string;
+}) {
+  const { copied, copy } = useCopy();
+  const chip =
+    "inline-flex h-8 max-w-full items-center gap-1.5 rounded-full bg-black/[0.04] px-3 text-[12px] text-black/60 dark:bg-white/[0.06] dark:text-white/60";
+  const interactive = "transition-[background-color,color,transform] duration-150 ease-apple hover:bg-black/[0.07] hover:text-black/80 active:scale-95";
+
+  if (copyValue) {
+    return (
+      <button type="button" onClick={() => copy(copyValue)} className={cn(chip, interactive, copied && "bg-accent/10 text-accent")} aria-label={copyLabel}>
+        <Icon className="h-3.5 w-3.5 shrink-0 opacity-60" />
+        <span className="truncate font-medium tabular-nums">{label}</span>
+        <CopyGlyph copied={copied} className="h-3 w-3 opacity-60" />
+      </button>
+    );
+  }
+  if (href) {
+    return (
+      <a href={href} className={cn(chip, interactive)}>
+        <Icon className="h-3.5 w-3.5 shrink-0 opacity-60" />
+        <span className="truncate">{label}</span>
+      </a>
+    );
+  }
+  return (
+    <span className={chip}>
+      <Icon className="h-3.5 w-3.5 shrink-0 opacity-60" />
+      <span className="truncate">{label}</span>
+    </span>
+  );
+}
+
+function DetailRow({ label, value, copyValue, mono }: { label: string; value: string; copyValue?: string; mono?: boolean }) {
+  const { copied, copy } = useCopy();
+  return (
+    <div className="flex min-h-[44px] items-center justify-between gap-4 py-2.5">
+      <dt className="shrink-0 text-[13px] text-black/45 dark:text-white/45">{label}</dt>
+      <dd className="flex min-w-0 items-center gap-1">
+        <span className={cn("truncate text-right text-[13px] font-medium text-black dark:text-white", mono && "font-mono text-[11px] font-normal text-black/55 dark:text-white/55")} title={value}>
+          {value}
+        </span>
+        {copyValue && (
+          <button
+            type="button"
+            onClick={() => copy(copyValue)}
+            className={cn(
+              "flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-[background-color,color] duration-150",
+              copied ? "text-accent" : "text-black/30 hover:bg-black/5 hover:text-black/60 dark:text-white/30 dark:hover:text-white/60",
+            )}
+            aria-label={`Copy ${label.toLowerCase()}`}
+          >
+            <CopyGlyph copied={copied} className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function ActionRow({
+  icon: Icon,
+  label,
+  onClick,
+  busy,
+  destructive,
+}: {
+  icon: React.ElementType;
+  label: string;
+  onClick: () => void;
+  busy?: boolean;
+  destructive?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      className={cn(
+        "flex h-11 w-full items-center gap-3 rounded-[10px] px-2.5 text-left text-[13px] font-medium transition-[background-color,transform] duration-150 ease-apple active:scale-[0.99] disabled:opacity-60",
+        destructive ? "text-red-600 hover:bg-red-500/[0.07] dark:text-red-400" : "text-black/80 hover:bg-black/[0.04] dark:text-white/80 dark:hover:bg-white/[0.06]",
+      )}
+    >
+      <span
+        className={cn(
+          "flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]",
+          destructive ? "bg-red-500/10" : "bg-black/[0.05] dark:bg-white/[0.08]",
+        )}
+      >
+        <Icon className={cn("h-3.5 w-3.5", busy && "animate-spin")} />
+      </span>
+      <span className="flex-1 truncate">{label}</span>
+      {!destructive && <ChevronRight className="h-4 w-4 text-black/20 dark:text-white/25" />}
+    </button>
+  );
+}
+
+function PaymentRow({ tx, amount }: { tx: Transaction; amount: string }) {
+  const { copied, copy } = useCopy();
+  const ok = isSuccessful(tx.status);
+  const when = new Date(tx.paid_at || tx.created_at);
+  return (
+    <li className="flex items-center gap-3 px-4 py-3 sm:px-5">
+      <span
+        className={cn(
+          "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
+          ok ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-red-500/10 text-red-500",
+        )}
+      >
+        {ok ? <Check className="h-4 w-4" strokeWidth={2.5} /> : <X className="h-4 w-4" strokeWidth={2.5} />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[14px] font-medium text-black dark:text-white">{tx.plan_name}</p>
+        <p className="mt-0.5 truncate text-[12px] text-black/40 tabular-nums dark:text-white/40">
+          {formatDate(when.toISOString())} · {when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+          {!ok && <span className="text-red-500"> · Failed</span>}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-col items-end">
+        <p className={cn("text-[14px] font-semibold tabular-nums", ok ? "text-black dark:text-white" : "text-black/40 dark:text-white/40")}>{amount}</p>
+        {tx.paystack_reference && (
+          <button
+            type="button"
+            onClick={() => copy(tx.paystack_reference)}
+            className={cn(
+              "mt-0.5 inline-flex max-w-[120px] items-center gap-1 text-[11px] transition-colors duration-150 sm:max-w-[180px]",
+              copied ? "text-accent" : "text-black/35 hover:text-black/60 dark:text-white/35 dark:hover:text-white/60",
+            )}
+            title={tx.paystack_reference}
+            aria-label="Copy payment reference"
+          >
+            <span className="truncate font-mono">{tx.paystack_reference}</span>
+            <CopyGlyph copied={copied} className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function PanelEmpty({ icon: Icon, title, message }: { icon: React.ElementType; title: string; message: string }) {
+  return (
+    <div className="px-6 py-14 text-center">
+      <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+        <Icon className="h-5 w-5 text-black/30 dark:text-white/30" />
+      </div>
+      <p className="text-[14px] font-semibold text-black dark:text-white">{title}</p>
+      <p className="mx-auto mt-1 max-w-xs text-[12px] leading-relaxed text-black/40 dark:text-white/40">{message}</p>
+    </div>
+  );
+}

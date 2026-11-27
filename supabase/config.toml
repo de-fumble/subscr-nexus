@@ -83,3 +83,6 @@ verify_jwt = false
 
 [functions.track-profile-transactions]
 verify_jwt = false
+
+[functions.manage-paystack-keys]
+verify_jwt = false

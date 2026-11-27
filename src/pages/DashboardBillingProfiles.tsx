@@ -3,19 +3,17 @@ import { PremiumLoader } from "@/components/PremiumLoader";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
-import { Users, Search, RefreshCw, Loader2, Eye, Copy, CheckCircle, Download } from "lucide-react";
+import { Users, Search, RefreshCw, Loader2, ChevronRight, CloudDownload } from "lucide-react";
 import { useOrgRole } from "@/hooks/useOrgRole";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { FloatingSupport } from "@/components/FloatingSupport";
 import { SubscriberAvatar } from "@/components/SubscriberAvatar";
-import { APPLE_FONT, card, pageWrap, pageInner, sectionLabel, statValue, detailText, thCell, trRow, tdCell, tableDivider, pillBtn } from "@/lib/appleLayout";
+import { APPLE_FONT, card, pageInner, thCell, trRow, tdCell, tableDivider } from "@/lib/appleLayout";
+import { cn } from "@/lib/utils";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { CopyGlyph } from "@/components/payments/paymentKit";
+import { useMediaQuery } from "@/hooks/use-media-query";
 
 interface BillingProfile {
   id: string;
@@ -29,6 +27,24 @@ interface BillingProfile {
   latest_payment_status: string | null;
   latest_payment_date: string | null;
 }
+
+type ProfileFilter = "all" | "active" | "inactive";
+
+const PROFILE_FILTERS = [
+  { value: "all", label: "All" },
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+] as const;
+
+const formatShortDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+const headerButton =
+  "flex h-8 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium transition-[background-color,color,opacity,transform] duration-150 ease-apple active:scale-95 disabled:pointer-events-none disabled:opacity-40";
+const headerIconButton = cn(
+  headerButton,
+  "w-8 text-black/50 hover:bg-black/[0.06] hover:text-black/80 dark:text-white/50 dark:hover:bg-white/10 dark:hover:text-white/80",
+);
+const headerPrimaryButton = cn(headerButton, "px-3 bg-black text-white hover:bg-black/80 sm:px-3.5 dark:bg-white dark:text-black dark:hover:bg-white/85");
 
 interface Organization {
   id: string;
@@ -50,6 +66,9 @@ export default function DashboardBillingProfiles() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const { role, canAccessSettings } = useOrgRole();
+  // Only one layout is mounted: the avatar artwork uses fixed SVG ids, and a hidden
+  // copy earlier in the page would leave the visible ones without their gradients
+  const wide = useMediaQuery("(min-width: 1024px)");
 
   useEffect(() => {
     fetchBillingProfiles();
@@ -295,8 +314,7 @@ export default function DashboardBillingProfiles() {
   const copyToClipboard = (id: string) => {
     navigator.clipboard.writeText(id);
     setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-    toast.success("Billing Profile ID copied!");
+    setTimeout(() => setCopiedId(null), 1600);
   };
 
    const formatCurrency = (amount: number) => {
@@ -333,13 +351,49 @@ export default function DashboardBillingProfiles() {
      }
    };
 
+  const openProfile = (profileId: string) => navigate(`/dashboard/billing-profiles/${profileId}`);
+  const hasFilters = searchQuery.trim() !== "" || statusFilter !== "all";
+  const activeCount = filteredProfiles.filter((p) => p.active_plans_count > 0).length;
+  const inactiveCount = filteredProfiles.length - activeCount;
+
+  const header = (
+    <header
+      className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b border-black/5 bg-[#f5f5f7]/80 px-3 backdrop-blur-xl backdrop-saturate-150 sm:gap-3 sm:px-4 dark:border-white/5 dark:bg-black/80"
+      style={{ fontFamily: APPLE_FONT }}
+    >
+      <SidebarTrigger className="shrink-0 opacity-50 transition-opacity hover:opacity-100" />
+      <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-black dark:text-white">Billing Profiles</h1>
+      {!loading && (
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            onClick={() => fetchBillingProfiles(true)}
+            disabled={refreshing}
+            className={headerIconButton}
+            aria-label="Refresh"
+            title="Refresh"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          </button>
+          <button onClick={handleSyncFromPaystack} disabled={syncing} className={headerPrimaryButton} title="Import customers from Paystack">
+            {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}
+            {syncing ? (
+              <span>Syncing</span>
+            ) : (
+              <>
+                <span className="sm:hidden">Sync</span>
+                <span className="hidden sm:inline">Sync from Paystack</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+    </header>
+  );
+
   if (loading) {
     return (
       <SidebarInset>
-        <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-          <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-          <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Billing Profiles</h1>
-        </header>
+        {header}
         <PremiumLoader message="Loading billing profiles..." />
         <FloatingSupport />
       </SidebarInset>
@@ -348,173 +402,174 @@ export default function DashboardBillingProfiles() {
 
   return (
     <SidebarInset className="flex-1 flex flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-black/5 dark:border-white/5 bg-[#f5f5f7]/90 dark:bg-black/90 backdrop-blur-md px-4" style={{ fontFamily: APPLE_FONT }}>
-        <SidebarTrigger className="opacity-40 hover:opacity-70 transition-opacity shrink-0" />
-        <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em] flex items-center gap-2">
-          <Users className="h-4 w-4 text-black/40 dark:text-white/40" />
-          Billing Profiles
-        </h1>
-        <div className="ml-auto flex items-center gap-2">
-          <button onClick={handleSyncFromPaystack} disabled={syncing} className={pillBtn}>
-            {syncing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-            {syncing ? "Syncing..." : "Sync"}
-          </button>
-          <button onClick={() => fetchBillingProfiles(true)} disabled={refreshing} className={pillBtn}>
-            <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
-          </button>
-        </div>
-      </header>
+      {header}
 
-      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
-
-          {/* Summary stat strip */}
-          <div className="grid grid-cols-3 gap-3">
-            {[
-              { label: "Total Profiles", value: profiles.length, sub: `${filteredProfiles.length} filtered` },
-              { label: "Active Subscriptions", value: filteredProfiles.filter(p => p.active_plans_count > 0).length, color: "text-emerald-600 dark:text-emerald-400" },
-              { label: "Inactive Profiles", value: filteredProfiles.filter(p => p.active_plans_count === 0).length },
-            ].map((s) => (
-              <div key={s.label} className={`${card} px-5 py-4 flex flex-col justify-between`}>
-                <p className="text-[11px] font-medium text-black/40 dark:text-white/40 uppercase tracking-[0.05em] mb-1.5">{s.label}</p>
-                <p className={`${statValue} ${s.color || ""}`}>{s.value}</p>
-                {s.sub && <p className="text-[10px] text-black/25 dark:text-white/25 mt-1">{s.sub}</p>}
-              </div>
-            ))}
+      <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-black" style={{ fontFamily: APPLE_FONT }}>
+        <div className={pageInner}>
+          {/* ── Summary ───────────────────────────────────────────── */}
+          <div className="stagger-rows grid grid-cols-3 gap-2 sm:gap-3">
+            <SummaryTile label="Profiles" value={profiles.length} detail={hasFilters ? `${filteredProfiles.length} shown` : "All customers"} />
+            <SummaryTile label="Active" value={activeCount} detail="With plans" dot="bg-emerald-500" />
+            <SummaryTile label="Inactive" value={inactiveCount} detail="No plans" dot="bg-black/20 dark:bg-white/25" />
           </div>
 
-          {/* Inline filter bar */}
-          <div className="flex flex-col sm:flex-row gap-2">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-black/30 dark:text-white/30" />
+          {/* ── Search and filter ─────────────────────────────────── */}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative min-w-0 sm:w-80">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-black/35 dark:text-white/35" />
               <input
-                placeholder="Search name, email, profile ID..."
+                type="search"
+                placeholder="Search name, email or profile ID"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9 h-8 w-full text-[13px] bg-white dark:bg-[#1c1c1e] rounded-[8px] border border-black/5 dark:border-white/5 focus:outline-none focus:ring-1 focus:ring-black/10 dark:focus:ring-white/10"
+                aria-label="Search billing profiles"
+                className="h-10 w-full rounded-full bg-white pl-9 pr-4 text-base text-black shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_0.5px_rgba(0,0,0,0.08)] outline-none transition-[box-shadow] duration-150 ease-apple placeholder:text-black/35 focus:shadow-[0_0_0_3px_hsl(var(--accent)/0.18),0_0_0_1px_hsl(var(--accent)/0.5)] sm:h-9 sm:text-[13px] dark:bg-[#1c1c1e] dark:text-white dark:placeholder:text-white/35"
               />
             </div>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[160px] h-8 text-[12px] bg-white dark:bg-[#1c1c1e] border-black/5 dark:border-white/5 rounded-[8px]">
-                <SelectValue placeholder="Filter by status" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Profiles</SelectItem>
-                <SelectItem value="active">Has Active Plans</SelectItem>
-                <SelectItem value="inactive">No Active Plans</SelectItem>
-              </SelectContent>
-            </Select>
+            <SegmentedControl<ProfileFilter>
+              label="Show profiles"
+              value={statusFilter as ProfileFilter}
+              onChange={setStatusFilter}
+              options={PROFILE_FILTERS}
+              className="self-start sm:self-auto"
+            />
           </div>
 
-          {/* Table card */}
-          <div className={card}>
+          {/* ── Profiles ──────────────────────────────────────────── */}
+          <div className={cn(card, "overflow-hidden")}>
             {filteredProfiles.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-center">
-                <div className="h-10 w-10 rounded-full bg-black/5 dark:bg-white/8 flex items-center justify-center mb-4">
-                  <Users className="h-5 w-5 text-black/40 dark:text-white/40" />
+              <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+                  {hasFilters ? <Search className="h-[18px] w-[18px] text-black/30 dark:text-white/30" /> : <Users className="h-5 w-5 text-black/30 dark:text-white/30" />}
                 </div>
-                <p className="font-semibold text-xs text-black dark:text-white">No billing profiles found</p>
-                <p className="text-[11px] text-black/30 dark:text-white/30 mt-1">Profiles are created automatically when customers make payments</p>
+                <p className="text-[14px] font-semibold text-black dark:text-white">
+                  {hasFilters ? "No profiles match" : "No billing profiles yet"}
+                </p>
+                <p className="mx-auto mt-1 max-w-xs text-[12px] leading-relaxed text-black/40 dark:text-white/40">
+                  {hasFilters
+                    ? "Try a different name, email or profile ID."
+                    : "Profiles are created automatically when customers pay. Sync to import existing Paystack customers."}
+                </p>
+                {hasFilters && (
+                  <button
+                    onClick={() => {
+                      setSearchQuery("");
+                      setStatusFilter("all");
+                    }}
+                    className="mt-3 text-[13px] font-medium text-accent hover:underline"
+                  >
+                    Clear search
+                  </button>
+                )}
               </div>
             ) : (
               <>
-                {/* Mobile list */}
-                <div className={`sm:hidden ${tableDivider}`}>
+                {/* Phones and tablets: a list that reads at any width */}
+                {!wide && (
+                <ul className="stagger-rows divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                   {filteredProfiles.map((profile) => (
-                    <div key={profile.id} className="p-4 space-y-1.5 flex items-center gap-3 hover:bg-black/[0.015] transition-colors cursor-pointer" onClick={() => navigate(`/dashboard/billing-profiles/${profile.id}`)}>
-                      <SubscriberAvatar className="h-9 w-9 rounded-xl shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-start justify-between">
-                          <div className="min-w-0 flex-1 pr-2">
-                            <p className="text-[13px] font-medium text-black dark:text-white truncate">{profile.full_name || "—"}</p>
-                            <p className="text-[11px] text-black/35 dark:text-white/35 truncate">{profile.email}</p>
+                    <li key={profile.id}>
+                      <button
+                        onClick={() => openProfile(profile.id)}
+                        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors duration-150 hover:bg-black/[0.02] active:bg-black/[0.045] sm:px-5 dark:hover:bg-white/[0.03] dark:active:bg-white/[0.06]"
+                      >
+                        <SubscriberAvatar className="h-10 w-10 shrink-0 overflow-hidden rounded-[12px]" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <p className="truncate text-[14px] font-medium text-black dark:text-white">{profile.full_name || profile.email}</p>
+                            <p className="shrink-0 text-[14px] font-semibold text-black tabular-nums dark:text-white">{formatCurrency(profile.total_paid)}</p>
                           </div>
-                          <span className="text-[10px] text-black/40 dark:text-white/40 border border-black/8 dark:border-white/8 rounded-full px-2 py-0.5 shrink-0">
-                            {profile.active_plans_count} plan{profile.active_plans_count !== 1 ? "s" : ""}
-                          </span>
+                          <div className="mt-0.5 flex items-center justify-between gap-3">
+                            <p className="truncate text-[12px] text-black/40 dark:text-white/40">
+                              {profile.full_name ? profile.email : `#${profile.profile_number || "—"}`}
+                            </p>
+                            <PlansCount count={profile.active_plans_count} />
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between mt-1">
-                          <code className="text-[10px] bg-black/5 dark:bg-white/5 px-1.5 py-0.5 rounded">#{profile.profile_number || "—"}</code>
-                          <span className="text-[13px] font-semibold text-black dark:text-white">{formatCurrency(profile.total_paid)}</span>
-                        </div>
-                      </div>
-                    </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-black/20 dark:text-white/25" />
+                      </button>
+                    </li>
                   ))}
-                </div>
+                </ul>
+                )}
 
-                {/* Desktop table */}
-                <div className="hidden sm:block overflow-x-auto">
+                {/* Wide screens: the full table */}
+                {wide && (
+                <div>
                   <table className="w-full">
                     <thead>
                       <tr className="border-b border-black/5 dark:border-white/5">
                         <th className={thCell}>Customer</th>
                         <th className={thCell}>Profile ID</th>
-                        <th className={thCell}>Active Plans</th>
-                        <th className={`${thCell} text-right`}>Total Paid</th>
-                        <th className={thCell}>Latest Payment</th>
-                        <th className={`${thCell} text-right`}>Action</th>
+                        <th className={thCell}>Active plans</th>
+                        <th className={`${thCell} text-right`}>Total paid</th>
+                        <th className={thCell}>Latest payment</th>
+                        <th className="w-10" aria-hidden="true" />
                       </tr>
                     </thead>
                     <tbody className={tableDivider}>
                       {filteredProfiles.map((profile) => (
-                        <tr key={profile.id} className={trRow} onClick={() => navigate(`/dashboard/billing-profiles/${profile.id}`)}>
+                        <tr
+                          key={profile.id}
+                          tabIndex={0}
+                          onClick={() => openProfile(profile.id)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              openProfile(profile.id);
+                            }
+                          }}
+                          className={cn(trRow, "group cursor-pointer outline-none focus-visible:bg-accent/[0.05]")}
+                        >
                           <td className={tdCell}>
-                            <div className="flex items-center gap-3">
-                              <SubscriberAvatar className="h-8 w-8 rounded-xl shrink-0" />
-                              <div>
-                                <p className="text-[13px] font-medium text-black dark:text-white">{profile.full_name || "—"}</p>
-                                <p className="text-[11px] text-black/35 dark:text-white/35">{profile.email}</p>
+                            <div className="flex min-w-0 items-center gap-3">
+                              <SubscriberAvatar className="h-8 w-8 shrink-0 overflow-hidden rounded-[10px]" />
+                              <div className="min-w-0">
+                                <p className="truncate text-[13px] font-medium text-black dark:text-white">{profile.full_name || "—"}</p>
+                                <p className="truncate text-[11px] text-black/40 dark:text-white/40">{profile.email}</p>
                               </div>
                             </div>
                           </td>
                           <td className={tdCell}>
-                            <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                              <code className="text-[11px] bg-black/5 dark:bg-white/5 px-1.5 py-0.5 rounded">#{profile.profile_number || "—"}</code>
+                            <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                              <code className="rounded-[6px] bg-black/[0.04] px-1.5 py-0.5 text-[11px] text-black/60 dark:bg-white/[0.06] dark:text-white/60">
+                                #{profile.profile_number || "—"}
+                              </code>
                               <button
                                 onClick={() => copyToClipboard(profile.profile_number || profile.id)}
-                                className="text-black/30 hover:text-black/60 dark:text-white/30 dark:hover:text-white/60 transition-opacity"
+                                className="flex h-6 w-6 items-center justify-center rounded-full text-black/30 opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-black/5 hover:text-black/60 focus-visible:opacity-100 group-hover:opacity-100 dark:text-white/30 dark:hover:text-white/60"
+                                aria-label="Copy profile ID"
                               >
-                                {copiedId === (profile.profile_number || profile.id)
-                                  ? <CheckCircle className="h-3 w-3 text-emerald-500" />
-                                  : <Copy className="h-3 w-3" />}
+                                <CopyGlyph copied={copiedId === (profile.profile_number || profile.id)} className="h-3 w-3" />
                               </button>
                             </div>
                           </td>
                           <td className={tdCell}>
-                            <span className="text-[12px] text-black/60 dark:text-white/60">
-                              {profile.active_plans_count}
-                            </span>
+                            <PlansCount count={profile.active_plans_count} />
                           </td>
-                          <td className={`${tdCell} text-right text-[13px] font-semibold text-black dark:text-white`}>{formatCurrency(profile.total_paid)}</td>
+                          <td className={`${tdCell} text-right text-[13px] font-semibold text-black tabular-nums dark:text-white`}>
+                            {formatCurrency(profile.total_paid)}
+                          </td>
                           <td className={tdCell}>
                             {profile.latest_payment_date ? (
                               <div className="flex flex-col gap-0.5">
-                                <span className={`text-[12px] font-semibold ${
-                                  profile.latest_payment_status === "success"
-                                    ? "text-emerald-500"
-                                    : "text-red-500"
-                                }`}>
-                                  {profile.latest_payment_status === "success" ? "Paid" : profile.latest_payment_status}
-                                </span>
-                                <span className="text-[10px] text-black/30 dark:text-white/30">
-                                  {new Date(profile.latest_payment_date).toLocaleDateString()}
-                                </span>
+                                <PaymentStatus status={profile.latest_payment_status} />
+                                <span className="text-[11px] text-black/35 dark:text-white/35">{formatShortDate(profile.latest_payment_date)}</span>
                               </div>
                             ) : (
-                              <span className="text-black/25 dark:text-white/25 text-[11px]">—</span>
+                              <span className="text-[12px] text-black/25 dark:text-white/25">—</span>
                             )}
                           </td>
-                          <td className={`${tdCell} text-right`}>
-                            <button onClick={(e) => { e.stopPropagation(); navigate(`/dashboard/billing-profiles/${profile.id}`); }} className="flex items-center gap-1 text-[11px] font-medium text-black/40 hover:text-black/70 dark:text-white/40 dark:hover:text-white/70 transition-colors ml-auto">
-                              <Eye className="w-3.5 h-3.5" /> View
-                            </button>
+                          <td className="pr-4 text-right">
+                            <ChevronRight className="ml-auto h-4 w-4 text-black/20 transition-transform duration-200 ease-apple group-hover:translate-x-0.5 dark:text-white/25" />
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                )}
               </>
             )}
           </div>
@@ -523,4 +578,41 @@ export default function DashboardBillingProfiles() {
       </main>
     </SidebarInset>
   );
+}
+
+// ── Pieces ────────────────────────────────────────────────────────────────
+
+function SummaryTile({ label, value, detail, dot }: { label: string; value: number; detail: string; dot?: string }) {
+  return (
+    <div className={cn(card, "min-w-0 px-3.5 py-3.5 sm:px-5 sm:py-4")}>
+      <p className="mb-2 flex items-center gap-1.5 truncate text-[11px] font-medium uppercase tracking-[0.05em] text-black/45 dark:text-white/40">
+        {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />}
+        {label}
+      </p>
+      <p className="text-[22px] font-semibold leading-none tracking-[-0.02em] text-black tabular-nums sm:text-[24px] dark:text-white">
+        <AnimatedNumber value={value} />
+      </p>
+      <p className="mt-1.5 truncate text-[11px] text-black/35 dark:text-white/35">{detail}</p>
+    </div>
+  );
+}
+
+function PlansCount({ count }: { count: number }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 text-[12px] tabular-nums",
+        count > 0 ? "text-black/60 dark:text-white/60" : "text-black/30 dark:text-white/30",
+      )}
+    >
+      <span className={cn("h-1.5 w-1.5 rounded-full", count > 0 ? "bg-emerald-500" : "bg-black/15 dark:bg-white/20")} />
+      {count > 0 ? `${count} active` : "No plans"}
+    </span>
+  );
+}
+
+function PaymentStatus({ status }: { status: string | null }) {
+  const paid = status === "success" || status === "Successful";
+  const label = paid ? "Paid" : status ? status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ") : "—";
+  return <span className={cn("text-[12px] font-medium", paid ? "text-emerald-600 dark:text-emerald-400" : "text-red-500")}>{label}</span>;
 }

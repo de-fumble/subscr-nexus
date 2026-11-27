@@ -1,45 +1,32 @@
 import { cn } from "@/lib/utils";
 
 interface SkeletonProps extends React.HTMLAttributes<HTMLDivElement> {
+  /** Kept for compatibility; every variant now shares the one synchronized sheen (`.skeleton` in index.css) */
   variant?: "default" | "glass" | "shimmer" | "pulse-glow";
 }
 
 function Skeleton({ className, variant = "default", ...props }: SkeletonProps) {
-  const variants = {
-    default: "animate-pulse rounded-md bg-muted",
-    glass: "animate-pulse rounded-lg bg-gradient-to-r from-muted/50 via-muted to-muted/50 backdrop-blur-sm border border-border/30",
-    shimmer: "relative overflow-hidden rounded-lg bg-muted/60 before:absolute before:inset-0 before:-translate-x-full before:animate-[shimmer_2s_infinite] before:bg-gradient-to-r before:from-transparent before:via-accent/10 before:to-transparent",
-    "pulse-glow": "animate-pulse rounded-lg bg-gradient-to-r from-muted/40 via-accent/5 to-muted/40 shadow-[0_0_15px_hsl(var(--accent)/0.1)]",
-  };
-
-  return (
-    <div
-      className={cn(variants[variant], className)}
-      {...props}
-    />
-  );
+  return <div className={cn("skeleton", variant === "default" ? "rounded-md" : "rounded-lg", className)} {...props} />;
 }
 
-// Premium skeleton components for consistent styling
+const surface = "rounded-2xl bg-white shadow-[0_1px_4px_rgba(0,0,0,0.06),0_0_0_0.5px_rgba(0,0,0,0.05)]";
+
+// Fixed proportions so placeholders never shift between renders
+const BAR_HEIGHTS = [38, 52, 44, 66, 58, 72, 50, 64, 80, 62, 74, 86];
+
 function SkeletonCard({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div
-      className={cn(
-        "rounded-xl p-6 glass-card border border-border/30 space-y-4",
-        className
-      )}
-      {...props}
-    >
+    <div className={cn(surface, "p-6 space-y-4", className)} {...props}>
       <div className="flex items-center gap-4">
-        <Skeleton variant="glass" className="h-12 w-12 rounded-xl" />
+        <Skeleton className="h-12 w-12 rounded-xl" />
         <div className="space-y-2 flex-1">
-          <Skeleton variant="shimmer" className="h-4 w-1/3" />
-          <Skeleton variant="shimmer" className="h-3 w-1/2" />
+          <Skeleton className="h-4 w-1/3 rounded-full" />
+          <Skeleton className="h-3 w-1/2 rounded-full" />
         </div>
       </div>
       <div className="space-y-2">
-        <Skeleton variant="shimmer" className="h-3 w-full" />
-        <Skeleton variant="shimmer" className="h-3 w-4/5" />
+        <Skeleton className="h-3 w-full rounded-full" />
+        <Skeleton className="h-3 w-4/5 rounded-full" />
       </div>
     </div>
   );
@@ -47,44 +34,32 @@ function SkeletonCard({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
 
 function SkeletonStatCard({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div
-      className={cn(
-        "rounded-xl p-6 glass-card border border-border/30 space-y-4",
-        className
-      )}
-      {...props}
-    >
+    <div className={cn(surface, "p-6 space-y-4", className)} {...props}>
       <div className="flex items-center justify-between">
-        <Skeleton variant="shimmer" className="h-4 w-24" />
-        <Skeleton variant="glass" className="h-8 w-8 rounded-lg" />
+        <Skeleton className="h-4 w-24 rounded-full" />
+        <Skeleton className="h-8 w-8 rounded-lg" />
       </div>
-      <Skeleton variant="pulse-glow" className="h-8 w-32" />
-      <Skeleton variant="shimmer" className="h-3 w-20" />
+      <Skeleton className="h-8 w-32" />
+      <Skeleton className="h-3 w-20 rounded-full" />
     </div>
   );
 }
 
 function SkeletonTable({ rows = 5, className, ...props }: React.HTMLAttributes<HTMLDivElement> & { rows?: number }) {
   return (
-    <div className={cn("rounded-xl glass-card border border-border/30 overflow-hidden", className)} {...props}>
-      {/* Header */}
-      <div className="flex gap-4 p-4 border-b border-border/30 bg-muted/20">
-        <Skeleton variant="shimmer" className="h-4 w-24" />
-        <Skeleton variant="shimmer" className="h-4 w-32 flex-1" />
-        <Skeleton variant="shimmer" className="h-4 w-20" />
-        <Skeleton variant="shimmer" className="h-4 w-16" />
+    <div className={cn(surface, "overflow-hidden", className)} {...props}>
+      <div className="flex gap-4 p-4 border-b border-black/[0.04]">
+        <Skeleton className="h-3 w-24 rounded-full" />
+        <Skeleton className="h-3 w-32 flex-1 rounded-full" />
+        <Skeleton className="h-3 w-20 rounded-full" />
+        <Skeleton className="h-3 w-16 rounded-full" />
       </div>
-      {/* Rows */}
       {Array.from({ length: rows }).map((_, i) => (
-        <div
-          key={i}
-          className="flex gap-4 p-4 border-b border-border/20 last:border-0"
-          style={{ animationDelay: `${i * 100}ms` }}
-        >
-          <Skeleton variant="glass" className="h-4 w-24" />
-          <Skeleton variant="shimmer" className="h-4 flex-1" />
-          <Skeleton variant="shimmer" className="h-4 w-20" />
-          <Skeleton variant="glass" className="h-6 w-16 rounded-full" />
+        <div key={i} className="flex items-center gap-4 p-4 border-b border-black/[0.04] last:border-0">
+          <Skeleton className="h-3 w-24 rounded-full" />
+          <Skeleton className="h-3 flex-1 rounded-full" />
+          <Skeleton className="h-3 w-20 rounded-full" />
+          <Skeleton className="h-6 w-16 rounded-full" />
         </div>
       ))}
     </div>
@@ -93,41 +68,17 @@ function SkeletonTable({ rows = 5, className, ...props }: React.HTMLAttributes<H
 
 function SkeletonChart({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div
-      className={cn(
-        "rounded-xl p-6 glass-card border border-border/30 space-y-4",
-        className
-      )}
-      {...props}
-    >
+    <div className={cn(surface, "p-6 space-y-4", className)} {...props}>
       <div className="flex items-center justify-between">
         <div className="space-y-2">
-          <Skeleton variant="shimmer" className="h-5 w-32" />
-          <Skeleton variant="shimmer" className="h-3 w-48" />
+          <Skeleton className="h-4 w-32 rounded-full" />
+          <Skeleton className="h-3 w-48 rounded-full" />
         </div>
-        <div className="flex gap-2">
-          <Skeleton variant="glass" className="h-8 w-16 rounded-lg" />
-          <Skeleton variant="glass" className="h-8 w-16 rounded-lg" />
-        </div>
+        <Skeleton className="h-8 w-28 rounded-full" />
       </div>
-      {/* Chart area */}
       <div className="h-64 flex items-end gap-2 pt-4">
-        {Array.from({ length: 12 }).map((_, i) => (
-          <Skeleton
-            key={i}
-            variant="pulse-glow"
-            className="flex-1 rounded-t-lg"
-            style={{
-              height: `${Math.random() * 60 + 20}%`,
-              animationDelay: `${i * 100}ms`,
-            }}
-          />
-        ))}
-      </div>
-      {/* X-axis labels */}
-      <div className="flex justify-between pt-2">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Skeleton key={i} variant="shimmer" className="h-3 w-12" />
+        {BAR_HEIGHTS.map((height, i) => (
+          <Skeleton key={i} className="flex-1 max-w-6 mx-auto rounded-t-[4px] rounded-b-none" style={{ height: `${height}%` }} />
         ))}
       </div>
     </div>
@@ -141,51 +92,27 @@ function SkeletonAvatar({ size = "default", className, ...props }: React.HTMLAtt
     lg: "h-16 w-16",
   };
 
-  return (
-    <Skeleton
-      variant="glass"
-      className={cn("rounded-full", sizes[size], className)}
-      {...props}
-    />
-  );
+  return <Skeleton className={cn("rounded-full", sizes[size], className)} {...props} />;
 }
 
 function SkeletonBadge({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <Skeleton
-      variant="glass"
-      className={cn("h-6 w-16 rounded-full", className)}
-      {...props}
-    />
-  );
+  return <Skeleton className={cn("h-6 w-16 rounded-full", className)} {...props} />;
 }
 
 function SkeletonButton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <Skeleton
-      variant="glass"
-      className={cn("h-10 w-24 rounded-lg", className)}
-      {...props}
-    />
-  );
+  return <Skeleton className={cn("h-10 w-24 rounded-full", className)} {...props} />;
 }
 
 function SkeletonInput({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <Skeleton
-      variant="shimmer"
-      className={cn("h-10 w-full rounded-lg", className)}
-      {...props}
-    />
-  );
+  return <Skeleton className={cn("h-10 w-full rounded-[10px]", className)} {...props} />;
 }
 
-export { 
-  Skeleton, 
-  SkeletonCard, 
-  SkeletonStatCard, 
-  SkeletonTable, 
-  SkeletonChart, 
+export {
+  Skeleton,
+  SkeletonCard,
+  SkeletonStatCard,
+  SkeletonTable,
+  SkeletonChart,
   SkeletonAvatar,
   SkeletonBadge,
   SkeletonButton,

@@ -107,7 +107,7 @@ export default function DashboardLogs() {
         <h1 className="text-[15px] font-semibold text-black dark:text-white tracking-[-0.01em]">Activity Logs</h1>
       </header>
       <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16">
+        <div className="content-reveal max-w-[1100px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16">
           {organization && (
             <AuditLogViewer orgId={organization.id} isPremium={isPremium} />
           )}

@@ -2,15 +2,13 @@ import { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, XCircle, ArrowLeft, Home } from "lucide-react";
-import logoImage from "@/assets/logo.svg";
+import { CheckoutResult, type CheckoutResultStatus } from "@/components/CheckoutLayout";
 
-import { PremiumLoader } from "@/components/PremiumLoader";
 const PaymentCallback = () => {
   const [searchParams] = useSearchParams();
-  const [status, setStatus] = useState<"loading" | "success" | "failed">("loading");
+  const [status, setStatus] = useState<CheckoutResultStatus>("verifying");
   const [message, setMessage] = useState("");
-  
+
   const reference = searchParams.get("reference");
   const trxref = searchParams.get("trxref");
   const paymentId = searchParams.get("payment_id");
@@ -18,7 +16,7 @@ const PaymentCallback = () => {
   useEffect(() => {
     const verifyPayment = async () => {
       const ref = reference || trxref;
-      
+
       if (!ref) {
         setStatus("failed");
         setMessage("No payment reference found");
@@ -55,64 +53,54 @@ const PaymentCallback = () => {
     verifyPayment();
   }, [reference, trxref]);
 
+  const ref = reference || trxref;
+  const details = ref ? [{ label: "Reference", value: <span className="font-mono text-[13px]">{ref}</span> }] : undefined;
+
+  if (status === "verifying") {
+    return (
+      <CheckoutResult
+        status="verifying"
+        title="Confirming your payment"
+        message="This only takes a moment. Please keep this page open."
+      />
+    );
+  }
+
+  if (status === "success") {
+    return (
+      <CheckoutResult
+        status="success"
+        title="Payment successful"
+        message={message}
+        details={details}
+        actions={
+          <Button asChild className="h-12 w-full rounded-xl bg-slate-900 text-sm font-medium text-white hover:bg-slate-800">
+            <Link to="/">Go to homepage</Link>
+          </Button>
+        }
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-background to-primary/5 flex items-center justify-center p-4">
-      {/* Background decorations */}
-      <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
-        <div className="absolute -left-60 -top-60 h-[500px] w-[500px] rounded-full bg-gradient-to-br from-primary/20 to-accent/10 blur-3xl" />
-        <div className="absolute -bottom-60 -right-60 h-[500px] w-[500px] rounded-full bg-gradient-to-br from-accent/20 to-primary/10 blur-3xl" />
-      </div>
-
-      <div className="glass-card max-w-md w-full rounded-3xl border border-border/50 p-10 text-center backdrop-blur-xl shadow-2xl">
-        {/* Logo */}
-        <Link to="/" className="inline-flex items-center gap-3 mb-8">
-          <img src={logoImage} alt="Recurra" className="h-10 w-10 rounded-xl object-cover shadow-lg" />
-          <span className="text-xl font-bold bg-gradient-to-r from-foreground to-foreground/70 bg-clip-text">Recurra</span>
-        </Link>
-
-        {status === "loading" && (
-          <>
-            <PremiumLoader fullScreen={false} className="mb-2" />
-            <h1 className="text-2xl font-bold text-foreground">Verifying Payment</h1>
-            <p className="mt-3 text-muted-foreground">
-              Please wait while we confirm your payment...
-            </p>
-          </>
-        )}
-
-        {status === "success" && (
-          <>
-            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-primary/10">
-              <CheckCircle2 className="h-10 w-10 text-primary" />
-            </div>
-            <h1 className="text-2xl font-bold text-foreground">Payment Successful!</h1>
-            <p className="mt-3 text-muted-foreground">{message}</p>
-            <Link to="/">
-              <Button className="mt-6 gap-2">
-                <Home className="h-4 w-4" />
-                Go to Homepage
-              </Button>
-            </Link>
-          </>
-        )}
-
-        {status === "failed" && (
-          <>
-            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-destructive/10">
-              <XCircle className="h-10 w-10 text-destructive" />
-            </div>
-            <h1 className="text-2xl font-bold text-foreground">Payment Failed</h1>
-            <p className="mt-3 text-muted-foreground">{message}</p>
-            <Link to="/">
-              <Button variant="outline" className="mt-6 gap-2">
-                <ArrowLeft className="h-4 w-4" />
-                Go Back
-              </Button>
-            </Link>
-          </>
-        )}
-      </div>
-    </div>
+    <CheckoutResult
+      status="failed"
+      title="Payment not completed"
+      message={message}
+      details={details}
+      actions={
+        <>
+          {paymentId && (
+            <Button asChild className="h-12 w-full rounded-xl bg-slate-900 text-sm font-medium text-white hover:bg-slate-800">
+              <Link to={`/pay/${paymentId}`}>Try again</Link>
+            </Button>
+          )}
+          <Button asChild variant="ghost" className="h-11 w-full rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900">
+            <Link to="/">Go back</Link>
+          </Button>
+        </>
+      }
+    />
   );
 };
 

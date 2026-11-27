@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { PaystackKeyError, assignPlatformKey, getOrgPaystackSecret, listOrgPaystackSecrets, revokePlatformKey, saveOrgPaystackKeys } from "../_shared/paystackKeys.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -14,6 +15,7 @@ const ACTION_DEPARTMENTS: Record<string, SuperadminDepartment[]> = {
   get_platform_stats: ['auditor', 'it_admin', 'marketing'],
   get_all_organizations: ['auditor', 'it_admin'],
   get_organization_details: ['auditor', 'it_admin'],
+  get_organization_payments: ['auditor', 'it_admin'],
   get_organization_analytics: ['auditor'],
   get_payout_requests: ['auditor'],
   approve_payout: ['auditor'],
@@ -23,6 +25,8 @@ const ACTION_DEPARTMENTS: Record<string, SuperadminDepartment[]> = {
   get_audit_logs: ['auditor'],
   send_email: ['marketing'],
   update_api_keys: ['it_admin'],
+  assign_platform_key: ['it_admin'],
+  revoke_platform_key: ['it_admin'],
 };
 
 const FULL_SUPERADMIN_ACTIONS = new Set([
@@ -101,7 +105,9 @@ serve(async (req) => {
       });
     }
 
-    console.log(`Superadmin action: ${action}`, params);
+    // Never write keys to the function logs
+    const { secret_key: _secret, public_key: _public, ...loggableParams } = params;
+    console.log(`Superadmin action: ${action}`, loggableParams);
 
     let result;
 
@@ -194,6 +200,18 @@ serve(async (req) => {
         result = await updateApiKeys(supabase, user.id, params.org_id, params.public_key, params.secret_key);
         break;
 
+      case 'get_organization_payments':
+        result = await getOrganizationPayments(supabase, params.org_id);
+        break;
+
+      case 'assign_platform_key':
+        result = await assignPlatformKeyAction(supabase, user.id, params.org_id);
+        break;
+
+      case 'revoke_platform_key':
+        result = await revokePlatformKeyAction(supabase, user.id, params.org_id, params.reason);
+        break;
+
       case 'list_team_members':
         result = await listTeamMembers(supabase);
         break;
@@ -218,9 +236,9 @@ serve(async (req) => {
     });
 
   } catch (error: any) {
-    console.error('Superadmin error:', error);
+    console.error('Superadmin error:', error?.message || error);
     return new Response(JSON.stringify({ error: error?.message || 'Internal server error' }), {
-      status: 500,
+      status: error instanceof PaystackKeyError ? 400 : 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
@@ -306,8 +324,12 @@ async function getAllOrganizations(supabase: any) {
     }
   });
 
+  // Keys stay server-side: looked up here, used for Paystack calls, never returned
+  const secrets = await listOrgPaystackSecrets();
+
   // Get detailed stats for each org from Paystack
   const orgsWithStats = await Promise.all(organizations.map(async (org: any) => {
+    const orgSecret = secrets.get(org.id);
     let activeSubscribers = 0;
     let totalSubscribers = 0;
     let totalRevenue = 0;
@@ -316,10 +338,10 @@ async function getAllOrganizations(supabase: any) {
     let defaultedSubscribers = 0;
 
     // Check if org has connected their own Paystack keys
-    const paystackConnected = !!(org.paystack_secret_key && org.paystack_public_key);
+    const paystackConnected = !!(orgSecret && org.paystack_public_key);
 
-    if (org.paystack_secret_key) {
-      const { subscriptions, transactions } = await fetchPaystackData(org.paystack_secret_key);
+    if (orgSecret) {
+      const { subscriptions, transactions } = await fetchPaystackData(orgSecret);
       
       totalSubscribers = subscriptions.length;
       activeSubscribers = subscriptions.filter((s: any) => s.status === 'active').length;
@@ -381,8 +403,9 @@ async function getOrganizationDetails(supabase: any, orgId: string, dataSource: 
   let liveSubscribers: any[] = [];
   let liveTransactions: any[] = [];
   
-  if (org.paystack_secret_key && dataSource !== 'local') {
-    const { subscriptions, transactions } = await fetchPaystackData(org.paystack_secret_key);
+  const orgSecret = dataSource !== 'local' ? await getOrgPaystackSecret(orgId) : null;
+  if (orgSecret) {
+    const { subscriptions, transactions } = await fetchPaystackData(orgSecret);
     liveSubscribers = subscriptions;
     liveTransactions = transactions;
   }
@@ -413,24 +436,20 @@ async function getOrganizationDetails(supabase: any, orgId: string, dataSource: 
 }
 
 async function getOrganizationAnalytics(supabase: any, orgId: string, dataSource: string = 'paystack') {
-  const { data: org } = await supabase
-    .from('organizations')
-    .select('paystack_secret_key')
-    .eq('id', orgId)
-    .single();
+  const orgSecret = await getOrgPaystackSecret(orgId);
 
   const { data: plans } = await supabase
     .from('subscription_plans')
     .select('*')
     .eq('org_id', orgId);
 
-  if (!org?.paystack_secret_key || dataSource === 'local') {
+  if (!orgSecret || dataSource === 'local') {
     // Fallback to local data
     return getLocalOrganizationAnalytics(supabase, orgId, plans || []);
   }
 
   // Fetch live data from Paystack
-  const { subscriptions, transactions } = await fetchPaystackData(org.paystack_secret_key);
+  const { subscriptions, transactions } = await fetchPaystackData(orgSecret);
 
   const activeSubscribers = subscriptions.filter((s: any) => s.status === 'active');
   const defaultedSubscribers = subscriptions.filter((s: any) => 
@@ -875,10 +894,11 @@ async function getEligiblePayouts(supabase: any) {
   const { data: organizations } = await supabase
     .from('organizations')
     .select('*')
-    .not('paystack_secret_key', 'is', null);
+    .eq('paystack_connected', true);
+  const secrets = await listOrgPaystackSecrets();
 
-  const eligiblePayouts = await Promise.all((organizations || []).map(async (org: any) => {
-    const { transactions } = await fetchPaystackData(org.paystack_secret_key);
+  const eligiblePayouts = await Promise.all((organizations || []).filter((org: any) => secrets.has(org.id)).map(async (org: any) => {
+    const { transactions } = await fetchPaystackData(secrets.get(org.id)!);
     const totalRevenue = transactions.reduce((sum: number, t: any) => sum + (t.amount || 0), 0) / 100;
     const platformFee = transactions.length * PLATFORM_FEE_PER_TRANSACTION;
     const amountOwed = Math.max(0, totalRevenue - platformFee);
@@ -1067,15 +1087,17 @@ async function getPlatformStats(supabase: any, dataSource: string = 'paystack') 
     // ----------------------------------------
     const { data: orgsWithKeys } = await supabase
       .from('organizations')
-      .select('id, org_name, paystack_secret_key')
-      .not('paystack_secret_key', 'is', null);
+      .select('id, org_name')
+      .eq('paystack_connected', true);
+    const secrets = await listOrgPaystackSecrets();
 
     // Fetch live data from Paystack for each organization
     for (const org of orgsWithKeys || []) {
-    if (!org.paystack_secret_key) continue;
+    const orgSecret = secrets.get(org.id);
+    if (!orgSecret) continue;
 
     try {
-      const { subscriptions, transactions } = await fetchPaystackData(org.paystack_secret_key);
+      const { subscriptions, transactions } = await fetchPaystackData(orgSecret);
       
       totalSubscribers += subscriptions.length;
       activeSubscribers += subscriptions.filter((s: any) => s.status === 'active').length;
@@ -1090,7 +1112,7 @@ async function getPlatformStats(supabase: any, dataSource: string = 'paystack') 
       // Count failed transactions
       const failedResponse = await fetch('https://api.paystack.co/transaction?status=failed&perPage=1000', {
         headers: {
-          'Authorization': `Bearer ${org.paystack_secret_key}`,
+          'Authorization': `Bearer ${orgSecret}`,
           'Content-Type': 'application/json',
         },
       });
@@ -1181,17 +1203,19 @@ async function getDefaultedSubscribers(supabase: any, orgId?: string) {
   // Get all organizations with Paystack keys
   const { data: organizations } = await supabase
     .from('organizations')
-    .select('id, org_name, paystack_secret_key')
-    .not('paystack_secret_key', 'is', null);
+    .select('id, org_name')
+    .eq('paystack_connected', true);
+  const secrets = await listOrgPaystackSecrets();
 
   let allDefaulters: any[] = [];
 
   for (const org of organizations || []) {
     if (orgId && org.id !== orgId) continue;
-    if (!org.paystack_secret_key) continue;
+    const orgSecret = secrets.get(org.id);
+    if (!orgSecret) continue;
 
     try {
-      const { subscriptions } = await fetchPaystackData(org.paystack_secret_key);
+      const { subscriptions } = await fetchPaystackData(orgSecret);
       
       const defaulted = subscriptions
         .filter((s: any) => ['attention', 'non-renewing', 'cancelled'].includes(s.status))
@@ -1434,7 +1458,6 @@ async function sendEmail(supabase: any, actorId: string, params: any) {
       subject: subject,
       html: `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
-          <h2 style="color: #1a1a2e; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Message from Recurra Admin</h2>
           <div style="padding: 20px 0; line-height: 1.6;">
             ${message.replace(/\n/g, '<br/>')}
           </div>
@@ -1481,35 +1504,146 @@ async function sendEmail(supabase: any, actorId: string, params: any) {
 }
 
 async function updateApiKeys(supabase: any, actorId: string, orgId: string, publicKey: string, secretKey: string) {
-  // Check if this org has requested Recurra handling — if so, mark keys as admin-managed
+  if (!orgId || !publicKey || !secretKey) throw new PaystackKeyError("Both keys are required.");
+
+  // Keys set for an org that asked Recurra to handle payments are marked admin-managed
   const { data: orgData } = await supabase
     .from('organizations')
     .select('recurra_handling_request')
     .eq('id', orgId)
     .single();
-
   const isRecurraManaged = !!(orgData?.recurra_handling_request);
 
-  const { error } = await supabase
-    .from('organizations')
-    .update({
-      paystack_public_key: publicKey,
-      paystack_secret_key: secretKey,
-      recurra_keys_managed: isRecurraManaged,
-    })
-    .eq('id', orgId);
-
-  if (error) throw error;
+  const { last4, mode } = await saveOrgPaystackKeys({ orgId, publicKey, secretKey, actorId, managedByRecurra: isRecurraManaged });
 
   await supabase.from('audit_logs').insert({
     actor_id: actorId,
     action: 'update_api_keys',
     entity_type: 'organization',
     entity_id: orgId,
-    details: { update_type: 'paystack_keys', recurra_managed: isRecurraManaged },
+    details: { update_type: 'paystack_keys', recurra_managed: isRecurraManaged, key_last4: last4, mode },
+  });
+
+  // Status only. The key is never sent back.
+  return { success: true, key_last4: last4, mode };
+}
+
+/**
+ * Standard (one-time) payment links an organisation created, with every payment
+ * made against each. Quick-checkout payments are left out, as on the org's own page.
+ * Read-only: the Core Panel can watch these but not change them.
+ */
+async function getOrganizationPayments(supabase: any, orgId: string) {
+  if (!orgId) throw new Error('Missing organisation');
+
+  const { data: links, error } = await supabase
+    .from('one_time_payments')
+    .select('id, name, description, amount, currency, is_active, is_paid, paid_at, paid_by_name, paid_by_email, paystack_reference, created_at')
+    .eq('org_id', orgId)
+    // neq(true) alone would drop rows where the flag is null
+    .or('is_quick_payment.is.null,is_quick_payment.eq.false')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+
+  const ids = (links || []).map((l: any) => l.id);
+  let transactions: any[] = [];
+  // Fetched in batches so a long id list doesn't overflow the request URL
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error: txnError } = await supabase
+      .from('one_time_payment_transactions')
+      .select('id, payment_id, amount, payer_name, payer_email, paystack_reference, paid_at')
+      .in('payment_id', ids.slice(i, i + 200));
+    if (txnError) throw txnError;
+    transactions = transactions.concat(data || []);
+  }
+
+  const byLink = new Map<string, any[]>();
+  transactions.forEach((t) => {
+    const list = byLink.get(t.payment_id) || [];
+    list.push({
+      id: t.id,
+      amount: Number(t.amount) || 0,
+      payer_name: t.payer_name,
+      payer_email: t.payer_email,
+      reference: t.paystack_reference,
+      paid_at: t.paid_at,
+    });
+    byLink.set(t.payment_id, list);
+  });
+
+  const payments = (links || []).map((link: any) => {
+    const list = byLink.get(link.id) || [];
+    // Older single-use links recorded the payer on the link itself, with no transaction row
+    if (list.length === 0 && link.is_paid) {
+      list.push({
+        id: `${link.id}-legacy`,
+        amount: Number(link.amount) || 0,
+        payer_name: link.paid_by_name,
+        payer_email: link.paid_by_email,
+        reference: link.paystack_reference,
+        paid_at: link.paid_at || link.created_at,
+      });
+    }
+    list.sort((a, b) => new Date(b.paid_at).getTime() - new Date(a.paid_at).getTime());
+    return {
+      id: link.id,
+      name: link.name,
+      description: link.description,
+      amount: Number(link.amount) || 0,
+      currency: link.currency || 'NGN',
+      is_active: link.is_active !== false,
+      created_at: link.created_at,
+      payment_count: list.length,
+      total_collected: list.reduce((sum, t) => sum + t.amount, 0),
+      last_paid_at: list[0]?.paid_at ?? null,
+      transactions: list,
+    };
+  });
+
+  const all = payments.flatMap((p: any) => p.transactions);
+  return {
+    payments,
+    summary: {
+      links: payments.length,
+      active_links: payments.filter((p: any) => p.is_active).length,
+      payment_count: all.length,
+      total_collected: all.reduce((sum: number, t: any) => sum + t.amount, 0),
+      unique_payers: new Set(all.map((t: any) => (t.payer_email || '').toLowerCase()).filter(Boolean)).size,
+      last_paid_at: all.reduce((latest: string | null, t: any) => (!latest || new Date(t.paid_at) > new Date(latest) ? t.paid_at : latest), null),
+    },
+  };
+}
+
+/** Lets the organisation take payments through Recurra's platform key */
+async function assignPlatformKeyAction(supabase: any, actorId: string, orgId: string) {
+  if (!orgId) throw new PaystackKeyError("Missing organisation.");
+  await assignPlatformKey(orgId, actorId);
+
+  await supabase.from('audit_logs').insert({
+    actor_id: actorId,
+    action: 'assign_platform_key',
+    entity_type: 'organization',
+    entity_id: orgId,
+    details: { update_type: 'paystack_keys', uses_platform_key: true },
   });
 
   return { success: true };
+}
+
+/** Takes the platform key (and any keys Recurra set) away; the org can't take payments until it has keys again */
+async function revokePlatformKeyAction(supabase: any, actorId: string, orgId: string, reason?: string) {
+  if (!orgId) throw new PaystackKeyError("Missing organisation.");
+  const { stillAcceptingPayments } = await revokePlatformKey(orgId, actorId);
+
+  await supabase.from('audit_logs').insert({
+    actor_id: actorId,
+    action: 'revoke_platform_key',
+    entity_type: 'organization',
+    entity_id: orgId,
+    details: { update_type: 'paystack_keys', uses_platform_key: false, reason: reason || null, still_accepting_payments: stillAcceptingPayments },
+  });
+
+  return { success: true, accepting_payments: stillAcceptingPayments };
 }
 
 async function listTeamMembers(supabase: any) {

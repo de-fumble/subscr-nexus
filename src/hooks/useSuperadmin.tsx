@@ -64,19 +64,34 @@ export const useSuperadmin = () => {
     [isSuperadmin, departments],
   );
 
-  const invokeSuperadmin = async (action: string, params: Record<string, unknown> = {}) => {
-    if (!canPerformAction(action, isSuperadmin, departments)) {
-      throw new Error('You do not have permission to perform this action.');
-    }
+  // Stable between renders, so pages can list it as an effect dependency without refetching in a loop
+  const invokeSuperadmin = useCallback(
+    async (action: string, params: Record<string, unknown> = {}) => {
+      if (!canPerformAction(action, isSuperadmin, departments)) {
+        throw new Error('You do not have permission to perform this action.');
+      }
 
-    const { data, error } = await supabase.functions.invoke('superadmin', {
-      body: { action, ...params },
-    });
+      const { data, error } = await supabase.functions.invoke('superadmin', {
+        body: { action, ...params },
+      });
 
-    if (error) throw error;
-    if (data?.error) throw new Error(data.error);
-    return data;
-  };
+      if (error) {
+        // Show the function's own message ("Paystack rejected this key…"), not "non-2xx status"
+        let message: string | undefined;
+        if ("context" in error && error.context instanceof Response) {
+          try {
+            message = (await error.context.json())?.error;
+          } catch {
+            /* body wasn't JSON */
+          }
+        }
+        throw new Error(message || error.message);
+      }
+      if (data?.error) throw new Error(data.error);
+      return data;
+    },
+    [isSuperadmin, departments],
+  );
 
   return {
     isSuperadmin,

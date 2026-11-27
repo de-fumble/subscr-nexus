@@ -28,6 +28,8 @@ import { PlansHubLinkCard } from "@/components/PlansHubLinkCard";
 import { PlanManagementDialog } from "@/components/PlanManagementDialog";
 import { EditPlanFeaturesDialog } from "@/components/EditPlanFeaturesDialog";
 import { FloatingSupport } from "@/components/FloatingSupport";
+import { PaymentsLockedDialog, PaymentsLockedNotice } from "@/components/payments/PaymentsLocked";
+import { usePaymentAccess } from "@/hooks/usePaymentAccess";
 import { APPLE_FONT, card, pageWrap, pageInner, sectionLabel, statValue, detailText, thCell, trRow, tdCell, tableDivider, pillBtn } from "@/lib/appleLayout";
 
 interface Plan {
@@ -70,7 +72,8 @@ const Plans = () => {
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [isPendingKeysModalOpen, setIsPendingKeysModalOpen] = useState(false);
+  const paymentAccess = usePaymentAccess(organization?.id);
+  const [lockedOpen, setLockedOpen] = useState(false);
 
   useEffect(() => { fetchPlans(); }, []);
 
@@ -118,8 +121,8 @@ const Plans = () => {
   };
 
   const handleCreatePlan = () => {
-    if (organization?.recurra_handling_request && !organization?.recurra_keys_managed) {
-      setIsPendingKeysModalOpen(true);
+    if (!paymentAccess.accepting) {
+      setLockedOpen(true);
       return;
     }
     navigate("/plans/create");
@@ -326,7 +329,9 @@ const Plans = () => {
       </header>
 
       <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
+        <div className="content-reveal max-w-[1100px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 space-y-7">
+
+          {organization && <PaymentsLockedNotice access={paymentAccess} />}
 
           {organization && <PlansHubLinkCard orgId={organization.id} orgName={organization.org_name} />}
 
@@ -445,30 +450,7 @@ const Plans = () => {
         />
       )}
 
-      <Dialog open={isPendingKeysModalOpen} onOpenChange={setIsPendingKeysModalOpen}>
-        <DialogContent className="sm:max-w-[440px] border-amber-500/20 bg-background/95 backdrop-blur-xl">
-          <div className="flex flex-col items-center text-center py-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 mb-5">
-              <Loader2 className="h-8 w-8 text-amber-500 animate-spin" />
-            </div>
-            <DialogTitle className="text-lg font-bold mb-2">Secure Keys Being Assigned</DialogTitle>
-            <DialogDescription className="text-muted-foreground text-sm leading-relaxed max-w-xs">
-              Plans cannot be created until the system is done assigning secure keys.
-            </DialogDescription>
-            <p className="text-xs text-muted-foreground/70 mt-3">
-              This usually takes a short while. You'll be notified once your account is ready.
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsPendingKeysModalOpen(false)}
-              className="mt-6 rounded-lg px-6"
-            >
-              Got it
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <PaymentsLockedDialog open={lockedOpen} onOpenChange={setLockedOpen} access={paymentAccess} />
     </SidebarInset>
   );
 };

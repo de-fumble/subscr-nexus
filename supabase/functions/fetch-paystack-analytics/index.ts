@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolvePaystackSecret } from "../_shared/paystackKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -54,7 +55,7 @@ serve(async (req) => {
       // Verify user has access to the requested org
       const { data: requestedOrg } = await supabase
         .from("organizations")
-        .select("id, paystack_secret_key, user_id")
+        .select("id, user_id")
         .eq("id", requestedOrgId)
         .maybeSingle();
       
@@ -82,7 +83,7 @@ serve(async (req) => {
     if (!org) {
       const { data: ownedOrg } = await supabase
         .from("organizations")
-        .select("id, paystack_secret_key")
+        .select("id")
         .eq("user_id", user.id)
         .maybeSingle();
 
@@ -99,7 +100,7 @@ serve(async (req) => {
         if (membership) {
           const { data: staffOrg } = await supabase
             .from("organizations")
-            .select("id, paystack_secret_key")
+            .select("id")
             .eq("id", membership.org_id)
             .maybeSingle();
           
@@ -115,7 +116,7 @@ serve(async (req) => {
       );
     }
 
-    const paystackSecretKey = org.paystack_secret_key || Deno.env.get("PAYSTACK_SECRET_KEY");
+    const paystackSecretKey = await resolvePaystackSecret(org.id);
     if (!paystackSecretKey) {
       return new Response(
         JSON.stringify({ error: "Paystack not configured" }),
@@ -239,14 +240,15 @@ serve(async (req) => {
     console.log("Organization OTP IDs:", Array.from(orgOtpIds));
     console.log("Action:", action || "default");
 
-    // Fetch all transactions from Paystack with pagination
-    let allTransactions: any[] = [];
-    let page = 1;
-    let hasMore = true;
-
-    while (hasMore && page <= 10) { // Limit to 10 pages (1000 transactions)
-      const transactionsResponse = await fetch(
-        `https://api.paystack.co/transaction?perPage=100&page=${page}`,
+    // Helper to paginate through all pages of a Paystack list endpoint in parallel batches
+    const fetchAllPaystackPages = async (
+      endpoint: string,
+      maxPages = 100,
+      batchSize = 5
+    ): Promise<{ ok: boolean; items: any[] }> => {
+      const separator = endpoint.includes("?") ? "&" : "?";
+      const firstRes = await fetch(
+        `https://api.paystack.co/${endpoint}${separator}perPage=100&page=1`,
         {
           headers: {
             Authorization: `Bearer ${paystackSecretKey}`,
@@ -254,43 +256,83 @@ serve(async (req) => {
           },
         }
       );
-
-      const transactionsData = await transactionsResponse.json();
-      if (!transactionsData.status) {
-        console.error("Failed to fetch transactions:", transactionsData);
-        break;
+      const firstJson = await firstRes.json();
+      if (!firstJson.status) {
+        console.error(`Failed to fetch ${endpoint}:`, firstJson);
+        return { ok: false, items: [] };
       }
 
-      const transactions = transactionsData.data || [];
-      allTransactions = [...allTransactions, ...transactions];
-      
-      hasMore = transactions.length === 100;
-      page++;
-    }
+      const firstBatch: any[] = firstJson.data || [];
+      let allItems: any[] = [...firstBatch];
 
+      if (firstBatch.length < 100) {
+        return { ok: true, items: allItems };
+      }
+
+      // If Paystack returns meta.pageCount, we know the exact number of pages; otherwise loop until a batch has < 100 items
+      const totalPages = firstJson.meta?.pageCount
+        ? Math.min(Number(firstJson.meta.pageCount), maxPages)
+        : maxPages;
+
+      let nextPage = 2;
+      let keepGoing = true;
+
+      while (keepGoing && nextPage <= totalPages) {
+        const pagesToFetch: number[] = [];
+        for (let i = 0; i < batchSize && nextPage <= totalPages; i++, nextPage++) {
+          pagesToFetch.push(nextPage);
+        }
+
+        const results = await Promise.all(
+          pagesToFetch.map(async (p) => {
+            try {
+              const res = await fetch(
+                `https://api.paystack.co/${endpoint}${separator}perPage=100&page=${p}`,
+                {
+                  headers: {
+                    Authorization: `Bearer ${paystackSecretKey}`,
+                    "Content-Type": "application/json",
+                  },
+                }
+              );
+              const json = await res.json();
+              return json.status ? (json.data || []) : [];
+            } catch (err) {
+              console.error(`Error fetching ${endpoint} page ${p}:`, err);
+              return [];
+            }
+          })
+        );
+
+        for (const batch of results) {
+          allItems = [...allItems, ...batch];
+          if (batch.length < 100) {
+            keepGoing = false;
+            break;
+          }
+        }
+      }
+
+      return { ok: true, items: allItems };
+    };
+
+    // Fetch all transactions and subscriptions from Paystack concurrently with full pagination
+    const [transactionsResult, subscriptionsResult] = await Promise.all([
+      fetchAllPaystackPages("transaction"),
+      fetchAllPaystackPages("subscription"),
+    ]);
+
+    const allTransactions = transactionsResult.items;
     console.log("Total transactions fetched:", allTransactions.length);
 
-    // Fetch subscriptions from Paystack
-    const subscriptionsResponse = await fetch(
-      "https://api.paystack.co/subscription?perPage=100",
-      {
-        headers: {
-          Authorization: `Bearer ${paystackSecretKey}`,
-          "Content-Type": "application/json",
-        },
-      }
-    );
-
-    const subscriptionsData = await subscriptionsResponse.json();
-
-    if (!subscriptionsData.status) {
+    if (!subscriptionsResult.ok) {
       return new Response(
         JSON.stringify({ error: "Failed to fetch Paystack subscriptions" }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const subscriptions = subscriptionsData.data || [];
+    const subscriptions = subscriptionsResult.items;
 
     // Filter subscriptions to only include organization's plans
     const orgSubscriptions = subscriptions.filter(
@@ -354,81 +396,296 @@ serve(async (req) => {
     console.log("Filtered organization transactions:", orgTransactions.length);
 
 
-    // Handle list_refunds action - fetch ALL refunds directly from Paystack.
-    // The secret key is already org-scoped — no cross-reference filtering required.
-    if (action === "list_refunds") {
-      let allRefunds: any[] = [];
-      let refundPage = 1;
-      let hasMoreRefunds = true;
+    // ── Revenue ledger ──────────────────────────────────────────────────────
+    // Every revenue figure in the app (overview card, revenue-by-plan chart,
+    // analytics lifetime, monthly trend, transactions page) comes from this one
+    // ledger, so they always agree:
+    //   gross    = this org's successful payments (Paystack + local, de-duplicated)
+    //   refunded = refunds that point at one of those payments and haven't failed
+    //   net      = gross − refunded
+    // Refunds are matched by transaction, never taken wholesale from the Paystack
+    // account: an org without its own key shares Recurra's key, so the account's
+    // refund list includes other organisations' refunds.
 
-      while (hasMoreRefunds && refundPage <= 10) {
-        const refundRes = await fetch(
-          `https://api.paystack.co/refund?perPage=100&page=${refundPage}`,
-          {
-            headers: {
-              Authorization: `Bearer ${paystackSecretKey}`,
-              "Content-Type": "application/json",
-            },
+    const NON_DEDUCTING_REFUND_STATUSES = ["failed", "declined", "reversed"];
+
+    let refundsPromise: Promise<any[]> | null = null;
+    const fetchAccountRefunds = () => {
+      if (!refundsPromise) {
+        refundsPromise = (async () => {
+          try {
+            const { items } = await fetchAllPaystackPages("refund");
+            return items;
+          } catch (error) {
+            // Revenue still loads; it just can't take off refunds it couldn't fetch
+            console.error("Failed to fetch refunds:", error);
+            return [];
           }
-        );
-        const refundJson = await refundRes.json();
-        console.log(`Refund page ${refundPage} status:`, refundJson.status, "count:", refundJson.data?.length);
-        if (!refundJson.status) break;
-        const batch = refundJson.data || [];
-        allRefunds = [...allRefunds, ...batch];
-        hasMoreRefunds = batch.length === 100;
-        refundPage++;
+        })();
+      }
+      return refundsPromise;
+    };
+
+    const isOrgOneTimePayment = (txn: any) =>
+      txn.metadata?.payment_type === "one_time" ||
+      !!txn.metadata?.payment_id ||
+      orgOtpReferences.has(txn.reference) ||
+      orgOtpTxnReferences.has(txn.reference);
+
+    const planNameForPaystackTxn = (txn: any): string | null => {
+      const txnPlanCode = txn.plan?.plan_code || txn.plan_object?.plan_code;
+      if (txnPlanCode && planCodeToName[txnPlanCode]) return planCodeToName[txnPlanCode];
+
+      if (txn.subscription_code) {
+        const sub = orgSubscriptions.find((s: any) => s.subscription_code === txn.subscription_code);
+        if (sub?.plan?.plan_code && planCodeToName[sub.plan.plan_code]) return planCodeToName[sub.plan.plan_code];
+        if (sub?.plan?.name) return sub.plan.name;
       }
 
-      console.log("Total refunds fetched from Paystack:", allRefunds.length);
+      if (txn.metadata?.custom_fields) {
+        const planField = txn.metadata.custom_fields.find((f: any) => f.variable_name === "plan_id");
+        const plan = planField ? orgPlans?.find((p) => p.id === planField.value) : null;
+        if (plan) return plan.name;
+      }
 
-      // Enrich each refund with plan name and customer details
-      const enriched = allRefunds.map((r: any) => {
-        const txnRef = r.transaction?.reference || r.transaction_reference || null;
-        const planCode =
-          r.transaction?.plan?.plan_code ||
-          r.transaction?.plan_object?.plan_code ||
-          null;
+      if (txn.metadata?.plan_id) {
+        const plan = orgPlans?.find((p) => p.id === txn.metadata.plan_id);
+        if (plan) return plan.name;
+      }
 
-        const isOneTime =
-          r.transaction?.metadata?.payment_type === "one_time" ||
-          r.transaction?.metadata?.payment_id ||
-          (txnRef && orgOtpReferences.has(txnRef)) ||
-          (txnRef && orgOtpTxnReferences.has(txnRef));
+      if (txn.metadata?.plan_name) return txn.metadata.plan_name;
 
-        const planName = isOneTime
-          ? "One-Time Payment"
-          : (planCode && planCodeToName[planCode]) ||
-            r.transaction?.metadata?.plan_name ||
-            r.transaction?.plan?.name ||
-            "Subscription";
+      if (txn.customer?.customer_code) {
+        const sub = orgSubscriptions.find((s: any) => s.customer?.customer_code === txn.customer.customer_code);
+        if (sub?.plan?.plan_code && planCodeToName[sub.plan.plan_code]) return planCodeToName[sub.plan.plan_code];
+        if (sub?.plan?.name) return sub.plan.name;
+      }
+      return null;
+    };
 
-        const customerFirstName =
-          r.transaction?.customer?.first_name || r.customer?.first_name;
-        const customerLastName =
-          r.transaction?.customer?.last_name || r.customer?.last_name || "";
+    /** The org's successful Paystack payments merged with local records, each payment once */
+    const buildPaystackLedger = async () => {
+      const planIds = orgPlans?.map((p) => p.id) || [];
+      let localSubscriptionTransactions: any[] = [];
+      let localOtpTransactions: any[] = [];
+
+      if (planIds.length > 0) {
+        const { data: subscribers } = await supabase
+          .from("subscribers")
+          .select("id, email, customer_name, plan_id")
+          .in("plan_id", planIds);
+        const subscriberIds = subscribers?.map((s) => s.id) || [];
+        const subscriberMap = new Map(subscribers?.map((s) => [s.id, s]) || []);
+
+        if (subscriberIds.length > 0) {
+          const { data: txns } = await supabase
+            .from("transactions")
+            .select("*")
+            .in("subscriber_id", subscriberIds)
+            .eq("status", "success");
+
+          localSubscriptionTransactions = (txns || []).map((txn: any) => {
+            const subscriber = subscriberMap.get(txn.subscriber_id);
+            const plan = orgPlans?.find((p) => p.id === subscriber?.plan_id);
+            return {
+              paid_at: txn.paid_at || txn.created_at,
+              created_at: txn.created_at,
+              customer_name: subscriber?.customer_name || "Unknown",
+              email: subscriber?.email || "Unknown",
+              type: "Subscription",
+              plan_name: plan?.name || "Unknown Plan",
+              amount: Number(txn.amount) / 100,
+              reference: txn.paystack_reference || "N/A",
+              status: txn.status,
+              source: "local",
+            };
+          });
+        }
+      }
+
+      const { data: otpPayments } = await supabase.from("one_time_payments").select("id, name").eq("org_id", org.id);
+      const otpPaymentIds = otpPayments?.map((p) => p.id) || [];
+      const otpPaymentMap = new Map(otpPayments?.map((p) => [p.id, p.name]) || []);
+
+      if (otpPaymentIds.length > 0) {
+        const { data: otpTxns } = await supabase.from("one_time_payment_transactions").select("*").in("payment_id", otpPaymentIds);
+        localOtpTransactions = (otpTxns || []).map((txn: any) => ({
+          paid_at: txn.paid_at || txn.created_at,
+          created_at: txn.created_at,
+          customer_name: txn.payer_name || "Unknown",
+          email: txn.payer_email || "Unknown",
+          type: "One-Time Payment",
+          plan_name: otpPaymentMap.get(txn.payment_id) || "One-Time Payment",
+          amount: Number(txn.amount),
+          reference: txn.paystack_reference || "N/A",
+          status: "success",
+          source: "local",
+        }));
+      }
+
+      const paystackRows = orgTransactions
+        .filter((txn: any) => txn.status === "success")
+        .map((txn: any) => {
+          const oneTime = isOrgOneTimePayment(txn);
+          const customerName = txn.customer?.first_name
+            ? `${txn.customer.first_name} ${txn.customer.last_name || ""}`.trim()
+            : txn.metadata?.customer_name || null;
+          return {
+            paid_at: txn.paid_at || txn.created_at,
+            created_at: txn.created_at,
+            customer_name: customerName || "Unknown",
+            email: txn.customer?.email || "Unknown",
+            type: oneTime ? "One-Time Payment" : "Subscription",
+            plan_name: oneTime ? "One-Time Payment" : planNameForPaystackTxn(txn) || "Unknown Plan",
+            amount: txn.amount / 100, // kobo → naira
+            reference: txn.reference,
+            paystack_id: txn.id,
+            status: txn.status,
+            source: "paystack",
+          };
+        });
+
+      // Paystack is authoritative. A local row with a reference is a duplicate when
+      // Paystack has that reference. A local row without one can't be matched by
+      // reference, so it's a duplicate when Paystack has a payment of the same amount
+      // within two minutes of it.
+      const seenReferences = new Set<string>();
+      const paystackByAmount = new Map<number, number[]>();
+      const ledger: any[] = [];
+
+      for (const txn of paystackRows) {
+        if (!txn.reference || seenReferences.has(txn.reference)) continue;
+        seenReferences.add(txn.reference);
+        ledger.push(txn);
+        const times = paystackByAmount.get(txn.amount) || [];
+        times.push(new Date(txn.paid_at).getTime());
+        paystackByAmount.set(txn.amount, times);
+      }
+
+      for (const txn of [...localSubscriptionTransactions, ...localOtpTransactions]) {
+        const hasReference = txn.reference && txn.reference !== "N/A";
+        if (hasReference) {
+          if (seenReferences.has(txn.reference)) continue;
+          seenReferences.add(txn.reference);
+        } else {
+          const at = new Date(txn.paid_at).getTime();
+          const times = paystackByAmount.get(txn.amount) || [];
+          const match = times.findIndex((t) => Math.abs(t - at) <= 2 * 60 * 1000);
+          if (match !== -1) {
+            times.splice(match, 1); // each Paystack payment can absorb one local copy
+            continue;
+          }
+        }
+        ledger.push(txn);
+      }
+
+      ledger.sort((a, b) => new Date(b.paid_at || b.created_at).getTime() - new Date(a.paid_at || a.created_at).getTime());
+      return ledger;
+    };
+
+    const buildLedger = async () =>
+      dataSource === "local" ? (await loadLocalAnalyticsData()).localExportTransactions : await buildPaystackLedger();
+
+    /**
+     * Applies this org's refunds to the ledger. Refunds that don't point at one of
+     * the ledger's payments belong to someone else and are ignored, and a payment
+     * can't be refunded for more than it took.
+     */
+    const summariseRevenue = (ledger: any[], accountRefunds: any[]) => {
+      const byReference = new Map<string, any>();
+      const byPaystackId = new Map<number, any>();
+      ledger.forEach((txn) => {
+        if (txn.reference && txn.reference !== "N/A") byReference.set(String(txn.reference), txn);
+        if (txn.paystack_id) byPaystackId.set(Number(txn.paystack_id), txn);
+      });
+
+      const refundedByTxn = new Map<any, number>();
+      const orgRefunds: { refund: any; txn: any; deducted: number }[] = [];
+
+      accountRefunds.forEach((r: any) => {
+        const ref = (r.transaction && typeof r.transaction === "object" ? r.transaction.reference : null) || r.transaction_reference || null;
+        const id = typeof r.transaction === "number" ? r.transaction : r.transaction?.id;
+        const txn = (ref && byReference.get(String(ref))) || (id != null ? byPaystackId.get(Number(id)) : undefined);
+        if (!txn) return; // not one of this org's payments
+
+        let deducted = 0;
+        if (!NON_DEDUCTING_REFUND_STATUSES.includes(String(r.status || "").toLowerCase())) {
+          const already = refundedByTxn.get(txn) || 0;
+          deducted = Math.max(0, Math.min((r.amount || 0) / 100, txn.amount - already));
+          refundedByTxn.set(txn, already + deducted);
+        }
+        orgRefunds.push({ refund: r, txn, deducted });
+      });
+
+      const planTotals = new Map<string, { gross: number; refunded: number }>();
+      let gross = 0;
+      let refunded = 0;
+      ledger.forEach((txn) => {
+        const amount = Number(txn.amount) || 0;
+        const txnRefunded = refundedByTxn.get(txn) || 0;
+        txn.refunded_amount = txnRefunded;
+        gross += amount;
+        refunded += txnRefunded;
+        const name = String(txn.plan_name || "Other");
+        const totals = planTotals.get(name) || { gross: 0, refunded: 0 };
+        totals.gross += amount;
+        totals.refunded += txnRefunded;
+        planTotals.set(name, totals);
+      });
+
+      const byPlan = Array.from(planTotals.entries())
+        .map(([plan, t]) => ({ plan, gross: t.gross, refunded: t.refunded, net: t.gross - t.refunded }))
+        .filter((p) => p.net > 0)
+        .sort((a, b) => b.net - a.net);
+
+      return {
+        summary: { gross, refunded, net: gross - refunded, transactionCount: ledger.length, byPlan },
+        orgRefunds,
+      };
+    };
+
+    /** Net revenue per month for the last 12 months; refunds count against the month of the payment */
+    const monthlyNetRevenue = (ledger: any[]) => {
+      const now = new Date();
+      const months: { key: string; month: string; revenue: number }[] = [];
+      for (let i = 11; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        months.push({ key: `${d.getFullYear()}-${d.getMonth()}`, month: d.toLocaleString("default", { month: "short" }), revenue: 0 });
+      }
+      const index = new Map(months.map((m, i) => [m.key, i]));
+      ledger.forEach((txn) => {
+        const d = new Date(txn.paid_at || txn.created_at);
+        const i = index.get(`${d.getFullYear()}-${d.getMonth()}`);
+        if (i !== undefined) months[i].revenue += (Number(txn.amount) || 0) - (txn.refunded_amount || 0);
+      });
+      return months.map(({ month, revenue }) => ({ month, revenue }));
+    };
+
+    // Handle list_refunds action — only refunds of this org's own payments
+    if (action === "list_refunds") {
+      const [ledger, accountRefunds] = await Promise.all([buildLedger(), fetchAccountRefunds()]);
+      const { orgRefunds } = summariseRevenue(ledger, accountRefunds);
+
+      const enriched = orgRefunds.map(({ refund: r, txn, deducted }) => {
+        const customerFirstName = r.transaction?.customer?.first_name || r.customer?.first_name;
+        const customerLastName = r.transaction?.customer?.last_name || r.customer?.last_name || "";
         const customerName = customerFirstName
           ? `${customerFirstName} ${customerLastName}`.trim()
-          : r.transaction?.metadata?.customer_name ||
-            r.customer_name ||
-            r.customer?.email ||
-            "Unknown";
-
-        const customerEmail =
-          r.transaction?.customer?.email ||
-          r.customer?.email ||
-          "Unknown";
+          : txn.customer_name && txn.customer_name !== "Unknown"
+            ? txn.customer_name
+            : r.transaction?.metadata?.customer_name || r.customer_name || r.customer?.email || "Unknown";
 
         return {
           id: r.id,
-          reference: txnRef || "—",
+          reference: txn.reference || "—",
           refund_amount: (r.amount || 0) / 100,
-          original_amount: r.transaction?.amount ? r.transaction.amount / 100 : null,
+          original_amount: Number(txn.amount) || null,
+          counted_amount: deducted,
           currency: r.currency || "NGN",
           status: r.status || "pending",
           customer_name: customerName,
-          customer_email: customerEmail,
-          plan_name: planName,
+          customer_email: r.transaction?.customer?.email || r.customer?.email || (txn.email !== "Unknown" ? txn.email : "Unknown"),
+          plan_name: txn.plan_name,
           created_at: r.created_at,
           updated_at: r.updated_at,
           settlement_id: r.settlement?.id || null,
@@ -438,21 +695,13 @@ serve(async (req) => {
         };
       });
 
-      // Most recent first
-      enriched.sort(
-        (a: any, b: any) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
+      enriched.sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-      const total = enriched.reduce(
-        (sum: number, r: any) => sum + r.refund_amount,
-        0
-      );
+      // Total is what actually came off revenue: failed or declined refunds return nothing
+      const total = enriched.reduce((sum: number, r: any) => sum + r.counted_amount, 0);
       const pending = enriched.filter((r: any) => r.status === "pending").length;
       const processed = enriched.filter((r: any) => r.status === "processed").length;
-      const failed = enriched.filter((r: any) =>
-        ["failed", "declined"].includes(r.status)
-      ).length;
+      const failed = enriched.filter((r: any) => NON_DEDUCTING_REFUND_STATUSES.includes(String(r.status).toLowerCase())).length;
 
       return new Response(
         JSON.stringify({
@@ -469,28 +718,10 @@ serve(async (req) => {
       threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
       const fromDate = threeDaysAgo.toISOString().split("T")[0];
 
-      // Fetch recent transactions from Paystack with date filter
-      let recentTransactions: any[] = [];
-      let page = 1;
-      let hasMorePages = true;
-
-      while (hasMorePages && page <= 5) {
-        const res = await fetch(
-          `https://api.paystack.co/transaction?perPage=100&page=${page}&from=${fromDate}&status=success`,
-          {
-            headers: {
-              Authorization: `Bearer ${paystackSecretKey}`,
-              "Content-Type": "application/json",
-            },
-          }
-        );
-        const json = await res.json();
-        if (!json.status) break;
-        const batch = json.data || [];
-        recentTransactions = [...recentTransactions, ...batch];
-        hasMorePages = batch.length === 100;
-        page++;
-      }
+      // Fetch recent transactions from Paystack with date filter (paginated)
+      const { items: recentTransactions } = await fetchAllPaystackPages(
+        `transaction?from=${fromDate}&status=success`
+      );
 
       // Filter to org's transactions only
       const orgRecentTxns = recentTransactions.filter((txn: any) => {
@@ -509,18 +740,9 @@ serve(async (req) => {
       });
 
       // Fetch existing refunds to mark already-refunded transactions
-      const existingRefundsRes = await fetch(
-        "https://api.paystack.co/refund?perPage=100",
-        {
-          headers: {
-            Authorization: `Bearer ${paystackSecretKey}`,
-            "Content-Type": "application/json",
-          },
-        }
-      );
-      const existingRefundsData = await existingRefundsRes.json();
+      const existingRefunds = await fetchAccountRefunds();
       const refundedRefs = new Set<string>(
-        (existingRefundsData?.data || []).map((r: any) => r.transaction?.reference).filter(Boolean)
+        existingRefunds.map((r: any) => r.transaction?.reference || r.transaction_reference).filter(Boolean)
       );
 
       // Enrich and format
@@ -818,201 +1040,13 @@ serve(async (req) => {
 
     // Handle export_transactions action - return all successful transactions for export
     if (action === "export_transactions") {
-      console.log("Processing export_transactions action for org:", org.id);
-
-      if (dataSource === "local") {
-        const { localExportTransactions } = await loadLocalAnalyticsData();
-        return new Response(
-          JSON.stringify({
-            transactions: localExportTransactions,
-            totalTransactions: localExportTransactions.length,
-          }),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      
-      // Get successful Paystack transactions
-      const successfulPaystackTransactions = orgTransactions.filter(
-        (txn: any) => txn.status === "success"
-      );
-      
-      console.log("Successful Paystack transactions for export:", successfulPaystackTransactions.length);
-      
-      // Also fetch transactions from local Supabase database for completeness
-      const planIds = orgPlans?.map(p => p.id) || [];
-      let localSubscriptionTransactions: any[] = [];
-      let localOtpTransactions: any[] = [];
-      
-      // Fetch local subscription transactions
-      if (planIds.length > 0) {
-        const { data: subscribers } = await supabase
-          .from("subscribers")
-          .select("id, email, customer_name, plan_id")
-          .in("plan_id", planIds);
-        
-        const subscriberIds = subscribers?.map(s => s.id) || [];
-        const subscriberMap = new Map(subscribers?.map(s => [s.id, s]) || []);
-        
-        if (subscriberIds.length > 0) {
-          const { data: txns } = await supabase
-            .from("transactions")
-            .select("*")
-            .in("subscriber_id", subscriberIds)
-            .eq("status", "success");
-          
-          localSubscriptionTransactions = (txns || []).map(txn => {
-            const subscriber = subscriberMap.get(txn.subscriber_id);
-            const plan = orgPlans?.find(p => p.id === subscriber?.plan_id);
-            return {
-              paid_at: txn.paid_at || txn.created_at,
-              created_at: txn.created_at,
-              customer_name: subscriber?.customer_name || "Unknown",
-              email: subscriber?.email || "Unknown",
-              type: "Subscription",
-              plan_name: plan?.name || "Unknown Plan",
-            amount: Number(txn.amount) / 100,
-              reference: txn.paystack_reference || "N/A",
-              status: txn.status,
-              source: "local",
-            };
-          });
-        }
-      }
-      
-      console.log("Local subscription transactions:", localSubscriptionTransactions.length);
-      
-      // Fetch local one-time payment transactions
-      const { data: otpPayments } = await supabase
-        .from("one_time_payments")
-        .select("id, name")
-        .eq("org_id", org.id);
-      
-      const otpPaymentIds = otpPayments?.map(p => p.id) || [];
-      const otpPaymentMap = new Map(otpPayments?.map(p => [p.id, p.name]) || []);
-      
-      if (otpPaymentIds.length > 0) {
-        const { data: otpTxns } = await supabase
-          .from("one_time_payment_transactions")
-          .select("*")
-          .in("payment_id", otpPaymentIds);
-        
-        localOtpTransactions = (otpTxns || []).map(txn => ({
-          paid_at: txn.paid_at || txn.created_at,
-          created_at: txn.created_at,
-          customer_name: txn.payer_name || "Unknown",
-          email: txn.payer_email || "Unknown",
-          type: "One-Time Payment",
-          plan_name: otpPaymentMap.get(txn.payment_id) || "One-Time Payment",
-          amount: Number(txn.amount),
-          reference: txn.paystack_reference || "N/A",
-          status: "success",
-          source: "local",
-        }));
-      }
-      
-      console.log("Local OTP transactions:", localOtpTransactions.length);
-      
-      // Enrich Paystack transactions with plan names and format for export
-      const enrichedPaystackTransactions = successfulPaystackTransactions.map((txn: any) => {
-        let planName = null;
-        let customerName = txn.customer?.first_name 
-          ? `${txn.customer.first_name} ${txn.customer.last_name || ""}`.trim()
-          : null;
-        let email = txn.customer?.email || null;
-        
-        // Determine transaction type early
-        const isOneTimePayment = txn.metadata?.payment_type === "one_time" || 
-          txn.metadata?.payment_id ||
-          (orgOtpReferences.has(txn.reference) || orgOtpTxnReferences.has(txn.reference));
-          
-        if (isOneTimePayment) {
-          planName = "One-Time Payment";
-        } else {
-          // Try to match plan_code from transaction
-          const txnPlanCode = txn.plan?.plan_code || txn.plan_object?.plan_code;
-          if (txnPlanCode && planCodeToName[txnPlanCode]) {
-            planName = planCodeToName[txnPlanCode];
-          }
-          
-          // Try to find plan from subscription
-          if (!planName && txn.customer) {
-            const customerSub = orgSubscriptions.find(
-              (sub: any) => sub.customer?.customer_code === txn.customer.customer_code
-            );
-            if (customerSub?.plan) {
-              planName = customerSub.plan.name;
-            }
-          }
-          
-          // Try metadata for plan name
-          if (!planName && txn.metadata?.plan_name) {
-            planName = txn.metadata.plan_name;
-          }
-          
-          // Try custom_fields for plan
-          if (!planName && txn.metadata?.custom_fields) {
-            const planField = txn.metadata.custom_fields.find(
-              (f: any) => f.variable_name === "plan_id"
-            );
-            if (planField) {
-              const plan = orgPlans?.find(p => p.id === planField.value);
-              if (plan) planName = plan.name;
-            }
-          }
-        }
-        
-        // Try metadata for customer name
-        if (!customerName && txn.metadata?.customer_name) {
-          customerName = txn.metadata.customer_name;
-        }
-        
-        return {
-          paid_at: txn.paid_at || txn.created_at,
-          created_at: txn.created_at,
-          customer_name: customerName || "Unknown",
-          email: email || "Unknown",
-          type: isOneTimePayment ? "One-Time Payment" : "Subscription",
-          plan_name: planName || (isOneTimePayment ? "One-Time Payment" : "Unknown Plan"),
-          amount: txn.amount / 100, // Convert from kobo to naira
-          reference: txn.reference,
-          status: txn.status,
-          source: "paystack",
-        };
-      });
-      
-      // Combine all transactions - prioritize Paystack data, dedupe by reference
-      const seenReferences = new Set<string>();
-      const allTransactions: any[] = [];
-      
-      // Add Paystack transactions first (most authoritative)
-      for (const txn of enrichedPaystackTransactions) {
-        if (txn.reference && !seenReferences.has(txn.reference)) {
-          seenReferences.add(txn.reference);
-          allTransactions.push(txn);
-        }
-      }
-      
-      // Add local transactions that aren't already included
-      for (const txn of [...localSubscriptionTransactions, ...localOtpTransactions]) {
-        if (!txn.reference || txn.reference === "N/A" || !seenReferences.has(txn.reference)) {
-          if (txn.reference && txn.reference !== "N/A") {
-            seenReferences.add(txn.reference);
-          }
-          allTransactions.push(txn);
-        }
-      }
-      
-      console.log("Total combined transactions for export:", allTransactions.length);
-      
-      // Sort by date (most recent first)
-      allTransactions.sort((a, b) => 
-        new Date(b.paid_at || b.created_at).getTime() - new Date(a.paid_at || a.created_at).getTime()
-      );
-      
+      const [ledger, accountRefunds] = await Promise.all([buildLedger(), fetchAccountRefunds()]);
+      const { summary } = summariseRevenue(ledger, accountRefunds);
       return new Response(
-        JSON.stringify({ 
-          transactions: allTransactions,
-          totalTransactions: allTransactions.length,
+        JSON.stringify({
+          transactions: ledger,
+          totalTransactions: ledger.length,
+          summary,
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -1022,8 +1056,8 @@ serve(async (req) => {
 
     if (dataSource === "local") {
       const { subscribers, localExportTransactions } = await loadLocalAnalyticsData();
-
-      const totalRevenue = localExportTransactions.reduce((sum, txn) => sum + Number(txn.amount || 0), 0);
+      const { summary: revenueSummary } = summariseRevenue(localExportTransactions, await fetchAccountRefunds());
+      const totalRevenue = revenueSummary.net;
       const transactionCount = localExportTransactions.length;
       const failedSubscribers = subscribers.filter((s: any) => s.status === "attention").length;
       const activeSubscribersCount = subscribers.filter((s: any) => s.status === "active").length;
@@ -1034,23 +1068,8 @@ serve(async (req) => {
           return sum + Number(plan?.price || 0);
         }, 0);
 
-      const monthlyRevenue: { [key: string]: number } = {};
-      const now = new Date();
-      for (let i = 11; i >= 0; i--) {
-        const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const key = date.toLocaleString("default", { month: "short" });
-        monthlyRevenue[key] = 0;
-      }
-
-      localExportTransactions.forEach((txn: any) => {
-        const d = new Date(txn.paid_at || txn.created_at);
-        const key = d.toLocaleString("default", { month: "short" });
-        if (monthlyRevenue.hasOwnProperty(key)) {
-          monthlyRevenue[key] += Number(txn.amount || 0);
-        }
-      });
-
-      const revenueTrend = Object.entries(monthlyRevenue).map(([month, revenue]) => ({ month, revenue }));
+      const revenueTrend = monthlyNetRevenue(localExportTransactions);
+      const monthlyRevenue: { [key: string]: number } = Object.fromEntries(revenueTrend.map((m) => [m.month, m.revenue]));
       const subscriberTrend = Object.keys(monthlyRevenue).map((month) => ({
         month,
         subscribers: subscribers.filter((s: any) => {
@@ -1074,19 +1093,13 @@ serve(async (req) => {
         percentage: activeSubscribersCount > 0 ? Math.round((count / activeSubscribersCount) * 1000) / 10 : 0,
       }));
 
-      const chartData = Object.entries(
-        localExportTransactions.reduce((acc: Record<string, number>, txn: any) => {
-          const key = txn.plan_name || "Other";
-          acc[key] = (acc[key] || 0) + Number(txn.amount || 0);
-          return acc;
-        }, {})
-      ).map(([plan, revenue]) => ({ plan, revenue }));
+      const chartData = revenueSummary.byPlan.map((p) => ({ plan: p.plan, revenue: p.net }));
 
       return new Response(
         JSON.stringify({
           totalRevenue,
-          grossRevenue: totalRevenue,
-          totalRefunds: 0,
+          grossRevenue: revenueSummary.gross,
+          totalRefunds: revenueSummary.refunded,
           recurringRevenue,
           activeSubscribers: activeSubscribersCount,
           chartData,
@@ -1106,50 +1119,14 @@ serve(async (req) => {
       );
     }
 
-    // Calculate revenue from successful payments only
-    const successfulTransactions = orgTransactions.filter(
-      (txn: any) => txn.status === "success"
-    );
+    // Revenue comes from the shared ledger so it matches every other screen
+    const [ledger, accountRefunds] = await Promise.all([buildLedger(), fetchAccountRefunds()]);
+    const { summary: revenueSummary } = summariseRevenue(ledger, accountRefunds);
+    const grossRevenue = revenueSummary.gross;
+    const totalRefunds = revenueSummary.refunded;
+    const totalRevenue = revenueSummary.net;
 
-    // Fetch ALL refunds to subtract from total — paginated, no cross-filter needed
-    // (secret key is org-scoped so every refund returned belongs to this org)
-    let allRefundItems: any[] = [];
-    {
-      let rPage = 1;
-      let rMore = true;
-      while (rMore && rPage <= 10) {
-        const rRes = await fetch(
-          `https://api.paystack.co/refund?perPage=100&page=${rPage}`,
-          {
-            headers: {
-              Authorization: `Bearer ${paystackSecretKey}`,
-              "Content-Type": "application/json",
-            },
-          }
-        );
-        const rJson = await rRes.json();
-        if (!rJson.status) break;
-        const rBatch = rJson.data || [];
-        allRefundItems = [...allRefundItems, ...rBatch];
-        rMore = rBatch.length === 100;
-        rPage++;
-      }
-    }
-
-    const totalRefunds = allRefundItems.reduce(
-      (sum: number, refund: any) => sum + ((refund.amount || 0) / 100),
-      0
-    );
-
-    // Calculate total revenue (successful payments minus refunds)
-    const grossRevenue = successfulTransactions.reduce(
-      (sum: number, txn: any) => sum + (txn.amount / 100),
-      0
-    );
-
-    const totalRevenue = grossRevenue - totalRefunds;
-
-    console.log("Gross revenue:", grossRevenue, "Net revenue:", totalRevenue);
+    console.log("Gross revenue:", grossRevenue, "Refunded:", totalRefunds, "Net revenue:", totalRevenue);
 
     // Active subscribers = non-canceled, non-expired, non-paused subscribers
     const excludedStatuses = ['cancelled', 'canceled', 'expired', 'paused', 'non-renewing', 'attention', 'completed'];
@@ -1182,104 +1159,8 @@ serve(async (req) => {
       .filter((sub: any) => sub.status === "active")
       .reduce((sum: number, sub: any) => sum + (sub.amount / 100), 0);
 
-    // Calculate revenue by plan for histogram - prioritize plan_code matching for accuracy
-    const revenueByPlan: { [key: string]: number } = {};
-    successfulTransactions.forEach((txn: any) => {
-      let planName = "Other";
-      
-      // Check if it's a one-time/standard payment first
-      const isOneTimePayment = txn.metadata?.payment_type === "one_time" || 
-        txn.metadata?.payment_id ||
-        (orgOtpReferences.has(txn.reference) || orgOtpTxnReferences.has(txn.reference));
-        
-      if (isOneTimePayment) {
-        planName = "Standard Payments";
-      } else {
-        // 1. FIRST: Match plan_code from transaction directly (most accurate)
-        const txnPlanCode = txn.plan?.plan_code || txn.plan_object?.plan_code;
-        if (txnPlanCode && planCodeToName[txnPlanCode]) {
-          planName = planCodeToName[txnPlanCode];
-        }
-        
-        // 2. Try subscription_code to find the subscription and its plan
-        if (planName === "Other" && txn.subscription_code) {
-          const matchingSub = orgSubscriptions.find(
-            (sub: any) => sub.subscription_code === txn.subscription_code
-          );
-          if (matchingSub?.plan?.plan_code && planCodeToName[matchingSub.plan.plan_code]) {
-            planName = planCodeToName[matchingSub.plan.plan_code];
-          } else if (matchingSub?.plan?.name) {
-            planName = matchingSub.plan.name;
-          }
-        }
-        
-        // 3. Try metadata custom_fields for plan_id
-        if (planName === "Other" && txn.metadata?.custom_fields) {
-          const planField = txn.metadata.custom_fields.find(
-            (f: any) => f.variable_name === "plan_id"
-          );
-          if (planField) {
-            const plan = orgPlans?.find(p => p.id === planField.value);
-            if (plan) planName = plan.name;
-          }
-        }
-        
-        // 4. Try metadata plan_name
-        if (planName === "Other" && txn.metadata?.plan_name) {
-          planName = txn.metadata.plan_name;
-        }
-        
-        // 5. Last resort: match by customer_code to subscription
-        if (planName === "Other" && txn.customer?.customer_code) {
-          const customerSub = orgSubscriptions.find(
-            (sub: any) => sub.customer?.customer_code === txn.customer.customer_code
-          );
-          if (customerSub?.plan?.plan_code && planCodeToName[customerSub.plan.plan_code]) {
-            planName = planCodeToName[customerSub.plan.plan_code];
-          } else if (customerSub?.plan?.name) {
-            planName = customerSub.plan.name;
-          }
-        }
-      }
-
-      revenueByPlan[planName] = (revenueByPlan[planName] || 0) + (txn.amount / 100);
-    });
-
-    // Subtract refunds from revenue by plan
-    allRefundItems.forEach((r: any) => {
-      if (!["failed", "declined"].includes(r.status)) {
-        const txnRef = r.transaction?.reference || r.transaction_reference || null;
-        const planCode =
-          r.transaction?.plan?.plan_code ||
-          r.transaction?.plan_object?.plan_code ||
-          null;
-
-        const isOneTime =
-          r.transaction?.metadata?.payment_type === "one_time" ||
-          r.transaction?.metadata?.payment_id ||
-          (txnRef && orgOtpReferences.has(txnRef)) ||
-          (txnRef && orgOtpTxnReferences.has(txnRef));
-
-        const planName = isOneTime
-          ? "One-Time Payment"
-          : (planCode && planCodeToName[planCode]) ||
-            r.transaction?.metadata?.plan_name ||
-            r.transaction?.plan?.name ||
-            "Subscription";
-
-        if (revenueByPlan[planName] !== undefined) {
-          revenueByPlan[planName] = Math.max(0, revenueByPlan[planName] - ((r.amount || 0) / 100));
-        }
-      }
-    });
-
-    const chartData = Object.entries(revenueByPlan)
-      .filter(([plan]) => plan !== "Other" || revenueByPlan["Other"] > 0)
-      .map(([plan, revenue]) => ({
-        plan,
-        revenue,
-      }))
-      .sort((a, b) => b.revenue - a.revenue);
+    // Revenue by plan — slices add up to net revenue
+    const chartData = revenueSummary.byPlan.map((p) => ({ plan: p.plan, revenue: p.net }));
 
     // Calculate failed payments data
     const abandonedCount = orgTransactions.filter((t: any) => t.status === 'abandoned').length;
@@ -1302,19 +1183,11 @@ serve(async (req) => {
       monthlySubscriberData[monthKey] = { start: 0, end: 0, new: 0, churned: 0 };
     }
 
-    // Calculate monthly revenue from successful transactions
-    successfulTransactions.forEach((txn: any) => {
-      const txnDate = new Date(txn.paid_at || txn.created_at);
-      const monthKey = txnDate.toLocaleString('default', { month: 'short' });
-      if (monthlyRevenue.hasOwnProperty(monthKey)) {
-        monthlyRevenue[monthKey] += txn.amount / 100;
-      }
+    // Net revenue per month, keyed by year and month so last year's November isn't added to this one's
+    const revenueTrend = monthlyNetRevenue(ledger);
+    revenueTrend.forEach(({ month, revenue }) => {
+      monthlyRevenue[month] = revenue;
     });
-
-    const revenueTrend = Object.entries(monthlyRevenue).map(([month, revenue]) => ({
-      month,
-      revenue,
-    }));
 
     // Calculate subscriber metrics per month
     const monthKeys = Object.keys(monthlySubscriberData);

@@ -1,108 +1,74 @@
-import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Building2, LogOut, ShieldCheck } from "lucide-react";
 import { useSuperadmin } from "@/hooks/useSuperadmin";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
-import { User, Mail, ShieldCheck } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 import { PremiumLoader } from "@/components/PremiumLoader";
+import { AdminPage, Initials, Panel, StatusPill, listDivider } from "@/components/pageKit";
+import { DEPARTMENT_DESCRIPTIONS, DEPARTMENT_LABELS } from "@/lib/superadminPermissions";
 
 export default function SuperAdminProfile() {
   const navigate = useNavigate();
-  const { hasPanelAccess, loading: authLoading } = useSuperadmin();
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { user, signOut } = useAuth();
+  const { hasPanelAccess, isSuperadmin, departments, loading } = useSuperadmin();
 
-  useEffect(() => {
-    const fetchUser = async () => {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          setUserEmail(user.email || null);
-        }
-      } catch (error) {
-        console.error("Error fetching user data:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    
-    if (hasPanelAccess) {
-      fetchUser();
-    }
-  }, [hasPanelAccess]);
+  if (loading) return <PremiumLoader fullScreen message="Loading profile..." variant="form" />;
+  if (!hasPanelAccess) return null;
 
-  if (authLoading || loading) {
-    return <PremiumLoader fullScreen message="Loading profile..." />;
-  }
-
-  if (!hasPanelAccess) {
-    return null;
-  }
+  const email = user?.email ?? "";
+  const roleLabel = isSuperadmin ? "Superadmin" : departments.map((d) => DEPARTMENT_LABELS[d]).join(" · ");
+  const roles = isSuperadmin
+    ? [{ label: "Superadmin", description: "Full access to every section of the Core Panel, including team and roles." }]
+    : departments.map((d) => ({ label: DEPARTMENT_LABELS[d], description: DEPARTMENT_DESCRIPTIONS[d] }));
 
   return (
-    <div className="container py-8 max-w-4xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Profile Settings</h1>
-        <p className="text-muted-foreground mt-1 text-sm">Manage your superadmin account</p>
-      </div>
+    <AdminPage title="Profile" description="Your Core Panel account and what it can reach." narrow>
+      <Panel bodyClassName="flex flex-col items-center px-5 py-8 text-center">
+        <Initials name={email} className="h-[72px] w-[72px] text-[24px]" />
+        <p className="mt-4 max-w-full truncate text-[19px] font-semibold tracking-[-0.02em] text-black dark:text-white">{email}</p>
+        <div className="mt-2">
+          <StatusPill tone="accent">
+            <ShieldCheck className="h-3 w-3" /> {roleLabel}
+          </StatusPill>
+        </div>
+      </Panel>
 
-      <Card className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden">
-        <div className="h-16 sm:h-24 bg-gradient-to-r from-emerald-500/20 via-emerald-500/10 to-transparent" />
-        <CardHeader className="-mt-8 sm:-mt-12 pb-4">
-          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-3 sm:gap-6">
-            <div className="h-20 w-20 rounded-full border-4 border-background bg-muted flex items-center justify-center shadow-sm">
-              <User className="h-10 w-10 text-muted-foreground" />
-            </div>
-            <div className="flex-1 pb-2 text-center sm:text-left">
-              <div className="flex items-center justify-center sm:justify-start gap-2">
-                <CardTitle className="text-xl sm:text-2xl">Super Admin</CardTitle>
-                <ShieldCheck className="h-5 w-5 text-emerald-500" />
-              </div>
-              <CardDescription className="flex items-center justify-center sm:justify-start gap-2 mt-1">
-                Core Panel Access
-              </CardDescription>
-            </div>
+      <Panel title="Access" subtitle="Set by a superadmin in Team & Roles" divided>
+        <ul className={listDivider}>
+          {roles.map((role) => (
+            <li key={role.label} className="px-4 py-3.5 sm:px-5">
+              <p className="text-[14px] font-medium text-black dark:text-white">{role.label}</p>
+              <p className="mt-0.5 text-[12px] leading-relaxed text-black/50 dark:text-white/45">{role.description}</p>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+
+      <Panel title="Account" divided>
+        <dl className={listDivider}>
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+            <dt className="text-[13px] text-black/50 dark:text-white/45">Email</dt>
+            <dd className="min-w-0 truncate text-[13px] font-medium text-black dark:text-white">{email}</dd>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="role" className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-                Account Role
-              </Label>
-              <div className="flex items-center">
-                <Badge className="bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 border-none px-3 py-1">
-                  System Administrator
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                You have full access to platform governance and administration.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="email" className="flex items-center gap-2">
-                <Mail className="h-4 w-4 text-muted-foreground" />
-                Email Address
-              </Label>
-              <Input
-                id="email"
-                value={userEmail || ""}
-                disabled
-                className="bg-muted/50"
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                Contact system administration to change your email address
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+            <dt className="text-[13px] text-black/50 dark:text-white/45">Last signed in</dt>
+            <dd className="text-[13px] font-medium text-black tabular-nums dark:text-white">
+              {user?.last_sign_in_at ? new Date(user.last_sign_in_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—"}
+            </dd>
           </div>
-        </CardContent>
-      </Card>
-      
-    </div>
+        </dl>
+        <p className="border-t border-black/[0.05] px-4 py-3 text-[12px] text-black/40 sm:px-5 dark:border-white/[0.06] dark:text-white/35">
+          To change your email, ask a superadmin.
+        </p>
+      </Panel>
+
+      <Panel bodyClassName={listDivider}>
+        <button onClick={() => navigate("/dashboard")} className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-[14px] font-medium text-black transition-colors hover:bg-black/[0.018] sm:px-5 dark:text-white dark:hover:bg-white/[0.025]">
+          <Building2 className="h-4 w-4 text-black/40 dark:text-white/40" /> Organisation view
+        </button>
+        <button onClick={() => signOut()} className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-[14px] font-medium text-red-600 transition-colors hover:bg-red-500/[0.04] sm:px-5 dark:text-red-400">
+          <LogOut className="h-4 w-4" /> Sign out
+        </button>
+      </Panel>
+    </AdminPage>
   );
 }

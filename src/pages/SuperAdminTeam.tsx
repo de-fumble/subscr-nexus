@@ -1,54 +1,15 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useSuperadmin } from "@/hooks/useSuperadmin";
-import {
-  DEPARTMENT_DESCRIPTIONS,
-  DEPARTMENT_LABELS,
-  type SuperadminDepartment,
-} from "@/lib/superadminPermissions";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { PremiumLoader } from "@/components/PremiumLoader";
 import { toast } from "sonner";
-import {
-  Users,
-  UserPlus,
-  Trash2,
-  Shield,
-  Calculator,
-  Server,
-  Megaphone,
-  Loader2,
-} from "lucide-react";
+import { Calculator, Loader2, Megaphone, Server, UserPlus, Users, X } from "lucide-react";
+import { useSuperadmin } from "@/hooks/useSuperadmin";
+import { DEPARTMENT_DESCRIPTIONS, DEPARTMENT_LABELS, type SuperadminDepartment } from "@/lib/superadminPermissions";
+import { PremiumLoader } from "@/components/PremiumLoader";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { ConfirmDialog } from "@/components/AdminDialogs";
+import { AdminPage, EmptyState, Initials, Panel, StatTile, formatDate, listDivider, rowPrimaryButton, type Tone } from "@/components/pageKit";
+import { sheetFieldClass, sheetLabelClass } from "@/components/payments/paymentKit";
+import { cn } from "@/lib/utils";
 
 interface TeamMember {
   user_id: string;
@@ -57,19 +18,13 @@ interface TeamMember {
   assigned_at: string;
 }
 
-const DEPARTMENT_ICONS: Record<SuperadminDepartment, typeof Shield> = {
-  auditor: Calculator,
-  it_admin: Server,
-  marketing: Megaphone,
-};
+const ALL_DEPARTMENTS: SuperadminDepartment[] = ["auditor", "it_admin", "marketing"];
 
-const DEPARTMENT_COLORS: Record<SuperadminDepartment, string> = {
-  auditor: "bg-blue-500/10 text-blue-600 border-blue-500/30",
-  it_admin: "bg-violet-500/10 text-violet-600 border-violet-500/30",
-  marketing: "bg-emerald-500/10 text-emerald-600 border-emerald-500/30",
+const DEPARTMENT_META: Record<SuperadminDepartment, { icon: typeof Server; tone: Tone }> = {
+  auditor: { icon: Calculator, tone: "info" },
+  it_admin: { icon: Server, tone: "accent" },
+  marketing: { icon: Megaphone, tone: "warning" },
 };
-
-const ALL_DEPARTMENTS: SuperadminDepartment[] = ['auditor', 'it_admin', 'marketing'];
 
 export default function SuperAdminTeam() {
   const navigate = useNavigate();
@@ -80,6 +35,8 @@ export default function SuperAdminTeam() {
   const [assigning, setAssigning] = useState(false);
   const [email, setEmail] = useState("");
   const [department, setDepartment] = useState<SuperadminDepartment>("auditor");
+  const [removal, setRemoval] = useState<{ member: TeamMember; dept: SuperadminDepartment } | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   useEffect(() => {
     if (!authLoading && !isSuperadmin) {
@@ -88,215 +45,166 @@ export default function SuperAdminTeam() {
     }
   }, [authLoading, isSuperadmin, navigate]);
 
-  useEffect(() => {
-    if (isSuperadmin) fetchTeam();
-  }, [isSuperadmin]);
-
-  const fetchTeam = async () => {
+  const fetchTeam = useCallback(async () => {
     try {
       const data = await invokeSuperadmin("list_team_members");
       setMembers(data.members || []);
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Failed to load team";
-      toast.error(message);
+      toast.error(error instanceof Error ? error.message : "Failed to load team");
     } finally {
       setLoading(false);
     }
-  };
+  }, [invokeSuperadmin]);
+
+  useEffect(() => {
+    if (isSuperadmin) fetchTeam();
+  }, [isSuperadmin, fetchTeam]);
 
   const handleAssign = async () => {
-    if (!email.trim()) {
-      toast.error("Email is required");
-      return;
-    }
-
+    const address = email.trim().toLowerCase();
+    if (!address) return;
     setAssigning(true);
     try {
-      await invokeSuperadmin("assign_department_role", {
-        email: email.trim().toLowerCase(),
-        department,
-      });
-      toast.success(`${DEPARTMENT_LABELS[department]} role assigned to ${email}`);
+      await invokeSuperadmin("assign_department_role", { email: address, department });
+      toast.success(`${address} is now ${DEPARTMENT_LABELS[department]}`);
       setEmail("");
       await fetchTeam();
       await refreshAccess();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Failed to assign role";
-      toast.error(message);
+      toast.error(error instanceof Error ? error.message : "Failed to assign role");
     } finally {
       setAssigning(false);
     }
   };
 
-  const handleRemove = async (userId: string, dept: SuperadminDepartment) => {
+  const handleRemove = async () => {
+    if (!removal) return;
+    setRemoving(true);
     try {
-      await invokeSuperadmin("remove_department_role", {
-        user_id: userId,
-        department: dept,
-      });
-      toast.success(`${DEPARTMENT_LABELS[dept]} role removed`);
+      await invokeSuperadmin("remove_department_role", { user_id: removal.member.user_id, department: removal.dept });
+      toast.success(`${DEPARTMENT_LABELS[removal.dept]} role removed`);
+      setRemoval(null);
       await fetchTeam();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Failed to remove role";
-      toast.error(message);
+      toast.error(error instanceof Error ? error.message : "Failed to remove role");
+    } finally {
+      setRemoving(false);
     }
   };
 
-  if (authLoading || loading) {
-    return <PremiumLoader fullScreen message="Loading team..." />;
-  }
-
+  if (authLoading || loading) return <PremiumLoader fullScreen message="Loading team..." variant="list" />;
   if (!isSuperadmin) return null;
 
   return (
-    <div className="container py-6 max-w-5xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
-          <Users className="h-7 w-7 text-primary" />
-          Team & Roles
-        </h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Delegate superadmin dashboard access by department
-        </p>
-      </div>
-
-      {/* Department overview */}
-      <div className="grid gap-4 sm:grid-cols-3">
+    <AdminPage title="Team & Roles" description="Give colleagues access to just the Core Panel sections their department needs.">
+      <section className="stagger-rows grid gap-3 sm:grid-cols-3">
         {ALL_DEPARTMENTS.map((dept) => {
-          const Icon = DEPARTMENT_ICONS[dept];
           const count = members.filter((m) => m.departments.includes(dept)).length;
           return (
-            <Card key={dept} className="border-black/5 dark:border-white/5">
-              <CardHeader className="pb-2">
-                <div className="flex items-center gap-2">
-                  <div className={`h-8 w-8 rounded-lg flex items-center justify-center ${DEPARTMENT_COLORS[dept]}`}>
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <CardTitle className="text-base">{DEPARTMENT_LABELS[dept]}</CardTitle>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p className="text-xs text-muted-foreground mb-2">{DEPARTMENT_DESCRIPTIONS[dept]}</p>
-                <p className="text-2xl font-bold">{count}</p>
-                <p className="text-xs text-muted-foreground">assigned member{count !== 1 ? "s" : ""}</p>
-              </CardContent>
-            </Card>
+            <StatTile
+              key={dept}
+              icon={DEPARTMENT_META[dept].icon}
+              tone={DEPARTMENT_META[dept].tone}
+              label={DEPARTMENT_LABELS[dept]}
+              value={count}
+              detail={DEPARTMENT_DESCRIPTIONS[dept]}
+              onClick={() => setDepartment(dept)}
+            />
           );
         })}
-      </div>
+      </section>
 
-      {/* Assign role */}
-      <Card className="border-black/5 dark:border-white/5">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <UserPlus className="h-5 w-5" />
-            Assign Department Role
-          </CardTitle>
-          <CardDescription>
-            The user must already have a Recurra account. They will see only the sections for their department.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="flex-1 space-y-1.5">
-              <Label htmlFor="email">User email</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="colleague@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-            <div className="sm:w-48 space-y-1.5">
-              <Label>Department</Label>
-              <Select value={department} onValueChange={(v) => setDepartment(v as SuperadminDepartment)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ALL_DEPARTMENTS.map((dept) => (
-                    <SelectItem key={dept} value={dept}>
-                      {DEPARTMENT_LABELS[dept]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-end">
-              <Button onClick={handleAssign} disabled={assigning}>
-                {assigning ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <UserPlus className="h-4 w-4 mr-2" />}
-                Assign
-              </Button>
-            </div>
+      <Panel title="Add someone" subtitle="They need a Recurra account already. They'll only see their department's sections." divided>
+        <form
+          className="space-y-4 p-4 sm:p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleAssign();
+          }}
+        >
+          <div className="space-y-1.5">
+            <label htmlFor="team-email" className={sheetLabelClass}>
+              Email
+            </label>
+            <input
+              id="team-email"
+              type="email"
+              inputMode="email"
+              autoComplete="off"
+              placeholder="colleague@company.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className={sheetFieldClass}
+            />
           </div>
-        </CardContent>
-      </Card>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="space-y-1.5">
+              <span className={sheetLabelClass}>Department</span>
+              <div className="-mx-1 overflow-x-auto px-1 scrollbar-hide">
+                <SegmentedControl<SuperadminDepartment>
+                  label="Department"
+                  value={department}
+                  onChange={setDepartment}
+                  options={ALL_DEPARTMENTS.map((d) => ({ value: d, label: DEPARTMENT_LABELS[d] }))}
+                />
+              </div>
+            </div>
+            <button type="submit" disabled={assigning || !email.trim()} className={cn(rowPrimaryButton, "h-9 px-4 text-[13px]")}>
+              {assigning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
+              Give access
+            </button>
+          </div>
+          <p className="text-[12px] text-black/45 dark:text-white/40">{DEPARTMENT_DESCRIPTIONS[department]}.</p>
+        </form>
+      </Panel>
 
-      {/* Team list */}
-      <Card className="border-black/5 dark:border-white/5">
-        <CardHeader>
-          <CardTitle className="text-lg">Current Assignments</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {members.length === 0 ? (
-            <p className="text-sm text-muted-foreground text-center py-8">
-              No department roles assigned yet. Use the form above to delegate access.
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Departments</TableHead>
-                  <TableHead className="w-[80px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {members.map((member) => (
-                  <TableRow key={member.user_id}>
-                    <TableCell className="font-medium">{member.email}</TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1.5">
-                        {member.departments.map((dept) => (
-                          <Badge key={dept} variant="outline" className={DEPARTMENT_COLORS[dept]}>
-                            {DEPARTMENT_LABELS[dept]}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {member.departments.map((dept) => (
-                        <AlertDialog key={dept}>
-                          <AlertDialogTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive">
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Remove {DEPARTMENT_LABELS[dept]} role?</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                {member.email} will lose access to {DEPARTMENT_LABELS[dept]} sections.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction onClick={() => handleRemove(member.user_id, dept)}>
-                                Remove
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      ))}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+      <Panel title="Team" subtitle={`${members.length} ${members.length === 1 ? "person" : "people"} with department access`} divided>
+        {members.length === 0 ? (
+          <EmptyState icon={Users} title="No one added yet" description="People you give a department role to appear here." />
+        ) : (
+          <ul className={cn("stagger-rows", listDivider)}>
+            {members.map((member) => (
+              <li key={member.user_id} className="flex flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <Initials name={member.email} />
+                  <div className="min-w-0">
+                    <p className="truncate text-[14px] font-medium text-black dark:text-white">{member.email}</p>
+                    {member.assigned_at && <p className="text-[12px] text-black/45 dark:text-white/40">Added {formatDate(member.assigned_at)}</p>}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pl-12 sm:pl-0">
+                  {member.departments.map((dept) => (
+                    <span
+                      key={dept}
+                      className="inline-flex h-7 items-center gap-1 rounded-full bg-black/[0.05] pl-3 pr-1 text-[12px] font-medium text-black/75 dark:bg-white/[0.08] dark:text-white/75"
+                    >
+                      {DEPARTMENT_LABELS[dept]}
+                      <button
+                        onClick={() => setRemoval({ member, dept })}
+                        aria-label={`Remove ${DEPARTMENT_LABELS[dept]} from ${member.email}`}
+                        className="flex h-5 w-5 items-center justify-center rounded-full text-black/40 transition-colors hover:bg-red-500/10 hover:text-red-600 dark:text-white/40 dark:hover:text-red-400"
+                      >
+                        <X className="h-3 w-3" strokeWidth={2.5} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <ConfirmDialog
+        open={!!removal}
+        onOpenChange={(open) => !open && !removing && setRemoval(null)}
+        title={removal ? `Remove ${DEPARTMENT_LABELS[removal.dept]} access?` : ""}
+        description={removal ? `${removal.member.email} will no longer see the ${DEPARTMENT_LABELS[removal.dept]} sections.` : undefined}
+        confirmLabel="Remove"
+        destructive
+        loading={removing}
+        onConfirm={handleRemove}
+      />
+    </AdminPage>
   );
 }

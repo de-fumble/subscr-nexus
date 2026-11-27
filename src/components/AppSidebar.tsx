@@ -76,7 +76,7 @@ const sidebarItemTooltipProps = (
   ),
 });
 
-function SidebarNavMenuItem({
+export function SidebarNavMenuItem({
   item,
   isExpanded,
   isActive,
@@ -101,10 +101,10 @@ function SidebarNavMenuItem({
       isActive={isActive}
       tooltip={!isExpanded ? sidebarItemTooltipProps(item.badge) : undefined}
       className={cn(
-        "rounded-md transition-all duration-150",
+        "rounded-[10px] transition-[background-color,color,border-color,transform,width,height,padding] duration-150 ease-apple active:scale-[0.98]",
         isActive
           ? "bg-white/20 text-white border border-white/30 hover:!bg-white/25"
-          : "text-white/70 hover:!bg-white/10 hover:!text-white",
+          : "border border-transparent text-white/70 hover:!bg-white/10 hover:!text-white",
         item.buttonClassName,
       )}
     >
@@ -382,7 +382,7 @@ export function AppSidebar() {
                     alt="Recurra"
                     className="h-9 w-9 object-cover rounded-full ring-2 ring-background shadow-sm transform scale-110"
                   />
-                  <div className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 bg-emerald-500 rounded-full border-2 border-background animate-pulse" />
+                  <div className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 bg-emerald-500 rounded-full border-2 border-background" />
                 </div>
                 <div className="flex flex-col min-w-0 justify-center">
                   <span className="font-bold text-lg tracking-wider text-white">
@@ -401,7 +401,7 @@ export function AppSidebar() {
                     {organization?.org_name?.charAt(0).toUpperCase() || "O"}
                   </AvatarFallback>
                 </Avatar>
-                <div className="absolute -bottom-0.5 -right-0.5 h-3 w-3 bg-emerald-500 rounded-full border-2 border-background shadow-sm animate-pulse" />
+                <div className="absolute -bottom-0.5 -right-0.5 h-3 w-3 bg-emerald-500 rounded-full border-2 border-background shadow-sm" />
               </div>
             )}
           </div>

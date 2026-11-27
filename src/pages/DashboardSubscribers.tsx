@@ -156,7 +156,7 @@ export default function DashboardSubscribers() {
       </header>
 
       <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-        <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
+        <div className="content-reveal max-w-[1100px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 space-y-7">
 
           <div>
             <p className={sectionLabel}>At a Glance</p>

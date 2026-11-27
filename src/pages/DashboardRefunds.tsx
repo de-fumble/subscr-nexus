@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { getDashboardDataSource } from "@/lib/dataSource";
 import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
@@ -176,7 +177,7 @@ export default function DashboardRefunds() {
     setError(null);
     try {
       const { data, error } = await supabase.functions.invoke("fetch-paystack-analytics", {
-        body: { action: "list_refunds", orgId: id },
+        body: { action: "list_refunds", orgId: id, dataSource: getDashboardDataSource() },
       });
       if (error) throw error;
       setRefunds(data?.refunds || []);

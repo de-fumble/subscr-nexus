@@ -2,7 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Analytics } from "@vercel/analytics/react";
 import SuspendedAccount from "./pages/SuspendedAccount";
 import SuperAdminAppeals from "./pages/SuperAdminAppeals";
@@ -16,7 +16,6 @@ import Plans from "./pages/Plans";
 import Subscribe from "./pages/Subscribe";
 import SubscriptionCallback from "./pages/SubscriptionCallback";
 import OneTimePayments from "./pages/OneTimePayments";
-import CreateOneTimePayment from "./pages/CreateOneTimePayment";
 import Pay from "./pages/Pay";
 import PaymentCallback from "./pages/PaymentCallback";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -52,7 +51,6 @@ import SuperAdminEmailHistory from "./pages/SuperAdminEmailHistory";
 import SuperAdminOnboarding from "./pages/SuperAdminOnboarding";
 import SuperAdminTeam from "./pages/SuperAdminTeam";
 import { SuperAdminLayout } from "./components/SuperAdminLayout";
-import { SuperAdminRouteGuard } from "./components/SuperAdminRouteGuard";
 import { DashboardLayout } from "./components/DashboardLayout";
 // Footer Pages
 import About from "./pages/About";
@@ -79,6 +77,7 @@ import { MobileBottomNav } from "./components/MobileBottomNav";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
 import { SignOutLoading } from "./components/SignOutLoading";
 import { RouteTransition } from "./components/RouteTransition";
+import { LaunchScreenHost } from "./components/LaunchScreen";
 
 const AuthWrapper = ({ children }: { children: React.ReactNode }) => {
   const { isSigningOut } = useAuth();
@@ -126,7 +125,8 @@ const App = () => (
                 <Route path="/plans" element={<Plans />} />
                 <Route path="/plans/create" element={<CreatePlan />} />
                 <Route path="/payments" element={<OneTimePayments />} />
-                <Route path="/payments/create" element={<CreateOneTimePayment />} />
+                {/* Creating a link is a dialog on the payments page now; old links still land there */}
+                <Route path="/payments/create" element={<Navigate to="/payments?new=1" replace />} />
                 <Route path="/dashboard/profile" element={<DashboardProfile />} />
                 <Route path="/dashboard/settings" element={<DashboardSettings />} />
                 <Route path="/dashboard/analytics" element={<DashboardAnalytics />} />
@@ -142,23 +142,24 @@ const App = () => (
                 <Route path="/dashboard/transactions" element={<DashboardAllTransactions />} />
                 <Route path="/dashboard/refunds" element={<DashboardRefunds />} />
               </Route>
-              <Route element={<SuperAdminLayout />}>
-                <Route path="/superadmin" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminDashboard /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/profile" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminProfile /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/team" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminTeam /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/organization/:orgId" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminOrganization /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/organizations" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminOrganizations /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/api-keys" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminApiKeys /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/payouts" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminPayouts /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/deletions" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminDeletions /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/defaulters" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminDefaulters /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/appeals" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminAppeals /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/logs" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminLogs /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/name-changes" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminNameChanges /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/licenses" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminLicenses /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/kyc" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminKYC /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/email-history" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminEmailHistory /></SuperAdminRouteGuard></ProtectedRoute>} />
-                <Route path="/superadmin/onboarding" element={<ProtectedRoute><SuperAdminRouteGuard><SuperAdminOnboarding /></SuperAdminRouteGuard></ProtectedRoute>} />
+              {/* Core panel: session checked once here, panel access + section permission in the layout */}
+              <Route element={<ProtectedRoute><SuperAdminLayout /></ProtectedRoute>}>
+                <Route path="/superadmin" element={<SuperAdminDashboard />} />
+                <Route path="/superadmin/profile" element={<SuperAdminProfile />} />
+                <Route path="/superadmin/team" element={<SuperAdminTeam />} />
+                <Route path="/superadmin/organization/:orgId" element={<SuperAdminOrganization />} />
+                <Route path="/superadmin/organizations" element={<SuperAdminOrganizations />} />
+                <Route path="/superadmin/api-keys" element={<SuperAdminApiKeys />} />
+                <Route path="/superadmin/payouts" element={<SuperAdminPayouts />} />
+                <Route path="/superadmin/deletions" element={<SuperAdminDeletions />} />
+                <Route path="/superadmin/defaulters" element={<SuperAdminDefaulters />} />
+                <Route path="/superadmin/appeals" element={<SuperAdminAppeals />} />
+                <Route path="/superadmin/logs" element={<SuperAdminLogs />} />
+                <Route path="/superadmin/name-changes" element={<SuperAdminNameChanges />} />
+                <Route path="/superadmin/licenses" element={<SuperAdminLicenses />} />
+                <Route path="/superadmin/kyc" element={<SuperAdminKYC />} />
+                <Route path="/superadmin/email-history" element={<SuperAdminEmailHistory />} />
+                <Route path="/superadmin/onboarding" element={<SuperAdminOnboarding />} />
               </Route>
               {/* Footer Pages */}
               <Route path="/about" element={<About />} />
@@ -177,6 +178,7 @@ const App = () => (
             </Routes>
             </RouteTransition>
             <MobileBottomNav />
+            <LaunchScreenHost />
           </AuthWrapper>
         </AuthProvider>
       </BrowserRouter>

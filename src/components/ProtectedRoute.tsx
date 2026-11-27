@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Session } from "@supabase/supabase-js";
-import { PremiumLoader } from "@/components/PremiumLoader";
+import { LaunchScreen, justSignedIn } from "@/components/LaunchScreen";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -92,7 +92,7 @@ const ProtectedRoute = ({ children }: ProtectedRouteProps) => {
   };
 
   if (loading) {
-    return <PremiumLoader message="Loading..." fullScreen />;
+    return <LaunchScreen caption={justSignedIn() ? "Signing you in" : undefined} />;
   }
 
   if (!session) {

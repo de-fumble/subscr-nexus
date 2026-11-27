@@ -51,8 +51,23 @@ All colors MUST be HSL.
     --glass-bg: hsl(0 0% 100% / 0.7);
     --glass-border: hsl(210 30% 90% / 1);
 
+    /* Categorical chart slots, in fixed order (validated for CVD separation with
+       the brand teal first). Mirrors CHART_PALETTE in src/components/charts/chartKit.tsx. */
     --chart-1: 180 97% 32%;
-    --chart-2: 210 100% 12%;
+    --chart-2: 212 75% 51%;
+    --chart-3: 20 90% 57%;
+    --chart-4: 252 72% 59%;
+    --chart-5: 41 100% 47%;
+
+    /* ── Motion ──
+       One vocabulary for every animated surface in the app. */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);       /* settle: entrances, reveals */
+    --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1); /* a hint of overshoot: thumbs, pops */
+    --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);     /* iOS sheet curve: drawers, panels */
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);          /* accelerate away: dismissals */
+    --dur-fast: 150ms;
+    --dur-base: 240ms;
+    --dur-slow: 420ms;
 
     --sidebar-background: 180 60% 15%;
     /* Dark teal */
@@ -85,9 +100,32 @@ All colors MUST be HSL.
   *::after {
     @apply border-border;
     box-sizing: border-box;
-    transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-duration: 300ms;
+    /* Quick, colour-only feedback by default. fill/stroke are deliberately left out:
+       animating them made chart hovers and SVG marks lag behind the pointer. */
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color;
+    transition-timing-function: var(--ease-out);
+    transition-duration: var(--dur-fast);
+  }
+
+  /* No grey flash on tap in iOS / Android browsers; feedback comes from our own states */
+  a,
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="radio"] {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Keyboard focus: a soft teal halo in place of the browser's default outline.
+     Components with their own ring set outline-none, which still wins. Containers
+     that only take focus from script (dialogs, menus: tabindex -1) never show it. */
+  [tabindex="-1"]:focus {
+    outline: none;
+  }
+
+  :focus-visible:not([tabindex="-1"]) {
+    outline: 2px solid hsl(var(--accent) / 0.55);
+    outline-offset: 2px;
   }
 
   html,
@@ -95,6 +133,7 @@ All colors MUST be HSL.
     @apply bg-background text-foreground transition-colors duration-300;
     font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11'; /* Inter optical features for SF Pro-like rendering */
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
@@ -1143,5 +1182,420 @@ All colors MUST be HSL.
   .animate-apple-toast-out,
   .apple-toast-icon {
     animation-duration: 0.01s;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Motion system
+   Every entrance uses fill-mode "backwards": once it finishes, the element has
+   no leftover transform/opacity, so it never becomes a stray stacking context
+   or the containing block of a fixed child (FloatingSupport, bottom nav…).
+   ═══════════════════════════════════════════════════════════════════════ */
+
+@keyframes reveal-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes reveal-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* In-app navigation: only the content area cross-fades; sidebar and chrome stay put */
+.app-route-enter {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  animation: reveal-fade 0.26s var(--ease-out) backwards;
+}
+
+/* Page content settling in once its data arrives: each top-level block rises a few
+   pixels and fades, 40ms apart, the way cards settle on iOS. */
+.content-reveal > * {
+  animation: reveal-rise 0.55s var(--ease-out) backwards;
+}
+.content-reveal > :nth-child(2) { animation-delay: 40ms; }
+.content-reveal > :nth-child(3) { animation-delay: 80ms; }
+.content-reveal > :nth-child(4) { animation-delay: 120ms; }
+.content-reveal > :nth-child(5) { animation-delay: 160ms; }
+.content-reveal > :nth-child(6) { animation-delay: 200ms; }
+.content-reveal > :nth-child(7) { animation-delay: 240ms; }
+.content-reveal > :nth-child(n + 8) { animation-delay: 280ms; }
+
+/* Same idea for rows of a list or grid (opt-in) */
+.stagger-rows > * {
+  animation: reveal-rise 0.45s var(--ease-out) backwards;
+}
+.stagger-rows > :nth-child(2) { animation-delay: 30ms; }
+.stagger-rows > :nth-child(3) { animation-delay: 60ms; }
+.stagger-rows > :nth-child(4) { animation-delay: 90ms; }
+.stagger-rows > :nth-child(5) { animation-delay: 120ms; }
+.stagger-rows > :nth-child(6) { animation-delay: 150ms; }
+.stagger-rows > :nth-child(7) { animation-delay: 180ms; }
+.stagger-rows > :nth-child(n + 8) { animation-delay: 210ms; }
+
+/* ── Loading ─────────────────────────────────────────────────────────── */
+
+/* Skeleton blocks share one sheen: the gradient is fixed to the viewport, so every
+   placeholder on screen catches the same light at the same moment. */
+@keyframes skeleton-sheen {
+  from { background-position: 100% 0; }
+  to   { background-position: 0% 0; }
+}
+
+/* In the components layer so a bone's own rounded-* utility sets its shape */
+@layer components {
+.skeleton {
+  border-radius: 8px;
+  background-color: hsl(220 14% 92.5%);
+  background-image: linear-gradient(
+    100deg,
+    transparent 42%,
+    hsl(0 0% 100% / 0.75) 50%,
+    transparent 58%
+  );
+  background-size: 300% 100%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  animation: skeleton-sheen 1.8s var(--ease-out) infinite;
+}
+}
+
+/* Placeholders wait a beat before appearing, so a fast load never flashes them */
+.skeleton-enter {
+  animation: reveal-fade 0.4s var(--ease-out) 0.12s backwards;
+}
+
+/* Spinners wait a little longer than skeletons: most actions finish before them */
+.loader-delayed {
+  animation: reveal-fade 0.3s var(--ease-out) 0.2s backwards;
+}
+
+/* A page skeleton draws its own header placeholder only when the page hasn't
+   rendered a real one above it */
+main:has(> header) .page-skeleton-header {
+  display: none;
+}
+
+/* ── Success / failure marks (payment results) ───────────────────────── */
+
+@keyframes mark-pop {
+  0%   { opacity: 0; transform: scale(0.6); }
+  60%  { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: none; }
+}
+
+@keyframes mark-draw {
+  from { stroke-dashoffset: var(--mark-length, 48); }
+  to   { stroke-dashoffset: 0; }
+}
+
+@keyframes halo-out {
+  from { opacity: 0.5; transform: scale(0.9); }
+  to   { opacity: 0; transform: scale(1.6); }
+}
+
+.mark-pop {
+  animation: mark-pop 0.6s var(--ease-spring) backwards;
+}
+
+.mark-draw {
+  stroke-dasharray: var(--mark-length, 48);
+  animation: mark-draw 0.5s var(--ease-out) 0.25s backwards;
+}
+
+.mark-halo {
+  animation: halo-out 1.1s var(--ease-out) 0.2s both;
+}
+
+/* ── Payment dialogs ─────────────────────────────────────────────────── */
+
+/* A QR code that is waiting to be scanned breathes, slowly */
+@keyframes qr-breathe {
+  0%, 100% { opacity: 0.35; transform: scale(0.985); }
+  50%      { opacity: 1; transform: scale(1); }
+}
+
+.qr-breathe {
+  animation: qr-breathe 2.6s ease-in-out infinite;
+}
+
+/* A bar that empties over --drain-duration, counting down an automatic close */
+@keyframes drain {
+  from { transform: scaleX(1); }
+  to   { transform: scaleX(0); }
+}
+
+.drain-bar {
+  transform-origin: left;
+  animation: drain var(--drain-duration, 3s) linear forwards;
+}
+
+/* A proportion bar that grows from its start the first time it is shown */
+@keyframes bar-grow {
+  from { transform: scaleX(0); }
+  to   { transform: none; }
+}
+
+.bar-grow {
+  transform-origin: left;
+  animation: bar-grow 0.8s var(--ease-out) 0.1s backwards;
+}
+
+/* ── Overview hero (OverviewHero.tsx) ──────────────────────────────────
+   The brand's deep teal (the sidebar and the logo tile), lit from the top
+   right in the accent teal, with a faint warm glow from the logo's orange. */
+.overview-hero {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 38%),
+    radial-gradient(70% 95% at 90% 0%, hsl(180 97% 40% / 0.3), transparent 65%),
+    radial-gradient(45% 75% at 0% 100%, rgba(246, 160, 77, 0.1), transparent 70%),
+    linear-gradient(140deg, hsl(180 62% 11%) 0%, hsl(180 58% 15%) 55%, hsl(181 52% 20%) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 18px 40px -20px rgba(8, 48, 48, 0.6);
+}
+
+/* The loop draws itself once, then its arrowhead and spark arrive */
+.overview-hero-loop {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: overview-loop-draw 1.8s var(--ease-out) 0.25s forwards;
+}
+
+.overview-hero-loop-tip {
+  opacity: 0;
+  animation: reveal-fade 0.6s var(--ease-out) 1.5s forwards;
+}
+
+.overview-hero-orbit {
+  animation: reveal-fade 1.2s var(--ease-out) both;
+}
+
+@keyframes overview-loop-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+/* ── Status marks ───────────────────────────────────────────────────────
+   The verified-payment seal settles in with a little spring; the core-panel
+   health ring sweeps from empty to its score. */
+
+.verify-seal {
+  animation: verify-seal-in 0.55s var(--ease-spring) 0.08s backwards;
+}
+
+@keyframes verify-seal-in {
+  from { opacity: 0; transform: scale(0.6); }
+}
+
+.health-ring-arc {
+  animation: health-ring-sweep 1.1s var(--ease-out) 0.2s backwards;
+  transition: stroke-dashoffset 0.6s var(--ease-out);
+}
+
+@keyframes health-ring-sweep {
+  from { stroke-dashoffset: var(--ring-length); }
+}
+
+/* ── Launch screen ─────────────────────────────────────────────────────
+   Shown while someone is signed in (LaunchScreen.tsx). index.html carries a
+   static copy (#boot-screen) with the same geometry, so the hand-over from the
+   boot screen to the app is invisible. Keep the two in step. */
+.launch-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: hsl(var(--background));
+}
+
+.launch-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* Sit slightly above the true centre, where the eye expects it */
+  margin-bottom: 4vh;
+}
+
+.launch-mark {
+  position: relative;
+  width: 64px;
+  height: 64px;
+}
+
+.launch-glow {
+  position: absolute;
+  inset: -75%;
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, hsl(var(--accent) / 0.2), hsl(var(--accent) / 0.07) 55%, transparent);
+  animation: launch-breathe 3.2s ease-in-out infinite alternate;
+}
+
+.launch-icon {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 22.5%;
+  box-shadow:
+    0 0 0 0.5px rgba(1, 27, 51, 0.08),
+    0 2px 4px rgba(1, 27, 51, 0.06),
+    0 14px 30px -10px rgba(19, 78, 78, 0.55);
+}
+
+.launch-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
+.launch-track {
+  position: relative;
+  width: 120px;
+  height: 3px;
+  margin-top: 40px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: hsl(var(--foreground) / 0.08);
+}
+
+.launch-bar {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: hsl(var(--foreground) / 0.85);
+  will-change: transform;
+}
+
+.launch-caption {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: 20px;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.launch-caption-line {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: hsl(var(--muted-foreground));
+  animation: launch-caption-in 0.45s var(--ease-out) both;
+}
+
+.launch-caption-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground) / 0.75);
+  animation: launch-caption-in 0.6s var(--ease-out) both;
+}
+
+@keyframes launch-breathe {
+  from { opacity: 0.55; transform: scale(0.9); }
+  to   { opacity: 1; transform: scale(1.05); }
+}
+
+@keyframes launch-caption-in {
+  from { opacity: 0; transform: translateY(3px); }
+}
+
+/* Arriving: the overlay fades in (from wherever the boot screen had got to),
+   and on a fresh show the mark settles in with a hint of spring */
+.launch-screen-enter {
+  animation: launch-in 0.32s var(--ease-out) both;
+}
+
+.launch-screen-pop .launch-mark {
+  animation: launch-mark-in 0.7s var(--ease-spring) both;
+}
+
+.launch-screen-pop .launch-track {
+  animation: launch-track-in 0.5s var(--ease-out) 0.1s both;
+}
+
+@keyframes launch-in {
+  from { opacity: var(--launch-from, 0); }
+}
+
+@keyframes launch-mark-in {
+  from { opacity: 0; transform: scale(0.86); }
+}
+
+@keyframes launch-track-in {
+  from { opacity: 0; transform: scaleX(0.5); }
+}
+
+/* Leaving: the bar completes, then the screen lifts away into the app.
+   Total length matches LEAVE_MS in LaunchScreen.tsx. */
+.launch-screen-leave {
+  pointer-events: none;
+  animation: launch-out 0.44s var(--ease-out) 0.2s both;
+}
+
+.launch-screen-leave .launch-stack {
+  animation: launch-lift 0.6s cubic-bezier(0.4, 0, 0.2, 1) 0.14s both;
+}
+
+@keyframes launch-out {
+  to { opacity: 0; }
+}
+
+@keyframes launch-lift {
+  to { transform: scale(1.06); filter: blur(2px); }
+}
+
+/* ── Reduced motion ──────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .overview-hero-loop,
+  .overview-hero-loop-tip,
+  .overview-hero-orbit {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  .verify-seal,
+  .health-ring-arc {
+    animation: none;
+  }
+  .launch-glow,
+  .launch-screen-pop .launch-mark,
+  .launch-screen-pop .launch-track,
+  .launch-screen-leave .launch-stack {
+    animation: none;
+  }
+  .app-route-enter,
+  .content-reveal > *,
+  .stagger-rows > *,
+  .skeleton-enter,
+  .loader-delayed,
+  .mark-pop,
+  .mark-halo,
+  .bar-grow {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
+  .mark-draw {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  .skeleton {
+    animation: none;
+    background-image: none;
+  }
+  .qr-breathe {
+    animation: none;
   }
 }

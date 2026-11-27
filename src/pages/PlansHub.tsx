@@ -79,7 +79,7 @@ const PlansHub = () => {
         supabase
           .from("one_time_payments")
           .select("id, name, description, amount, currency, features")
-          .eq("org_id", orgId).eq("is_active", true).eq("is_quick_payment", false)
+          .eq("org_id", orgId).eq("is_active", true).or("is_quick_payment.is.null,is_quick_payment.eq.false")
           .order("amount", { ascending: true }),
       ]);
       setPlans(plansData || []);

@@ -46,7 +46,7 @@ const DashboardRetryQueue = () => {
         </header>
 
         <main className="flex-1 overflow-auto bg-[#f5f5f7] dark:bg-[#000]" style={{ fontFamily: APPLE_FONT }}>
-          <div className="max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7">
+          <div className="content-reveal max-w-[1100px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 space-y-7">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className={`${card} px-5 py-4 flex items-center gap-3 opacity-55`}>
                 <div className="h-8 w-8 rounded-lg bg-black/5 dark:bg-white/8 flex items-center justify-center">

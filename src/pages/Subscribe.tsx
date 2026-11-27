@@ -7,8 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, CheckCircle2, Check, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
-import { PremiumLoader } from "@/components/PremiumLoader";
-import { CheckoutLayout, CheckoutNotFound, checkoutInputClass, checkoutLabelClass } from "@/components/CheckoutLayout";
+import { CheckoutLayout, CheckoutNotFound, checkoutInputClass, checkoutLabelClass, CheckoutUnavailable } from "@/components/CheckoutLayout";
 
 interface Plan {
   id: string;
@@ -27,6 +26,7 @@ interface Organization {
   org_name: string;
   logo_url: string | null;
   email: string;
+  accepting_payments?: boolean | null;
 }
 
 const INTERVAL_MAP: Record<string, string> = {
@@ -79,8 +79,8 @@ const Subscribe = () => {
       setPlan(data);
 
       const { data: orgData } = await supabase
-        .from("organizations")
-        .select("org_name, logo_url, email")
+        .from("organization_profiles")
+        .select("org_name, logo_url, email, accepting_payments")
         .eq("id", data.org_id)
         .single();
 
@@ -111,7 +111,19 @@ const Subscribe = () => {
 
       if (error) {
         console.error("Error:", error);
-        toast.error(error.message || "Failed to initialize subscription");
+        let body: { error?: string; code?: string } | undefined;
+        if ("context" in error && error.context instanceof Response) {
+          try {
+            body = await error.context.json();
+          } catch {
+            /* body wasn't JSON */
+          }
+        }
+        if (body?.code === "payments_not_enabled") {
+          setOrganization((org) => (org ? { ...org, accepting_payments: false } : org));
+          return;
+        }
+        toast.error(body?.error || error.message || "Failed to initialize subscription");
         return;
       }
 
@@ -134,7 +146,14 @@ const Subscribe = () => {
   const formatCurrency = (val: number, currency: string) =>
     `${currency === "NGN" ? "₦" : currency}${val.toLocaleString()}`;
 
-  if (loading) return <PremiumLoader message="Loading plan" />;
+  // Same component as the loaded page, so the card stays on screen and only its contents change
+  if (loading) {
+    return (
+      <CheckoutLayout organization={null} loading summary={null} agreeVerb="subscribing">
+        {null}
+      </CheckoutLayout>
+    );
+  }
 
   if (!plan) {
     return (
@@ -203,62 +222,68 @@ const Subscribe = () => {
         </>
       }
     >
-      <h3 className="text-lg font-medium text-slate-900 tracking-tight">Your details</h3>
-      <p className="mt-1 mb-6 text-sm text-slate-500">Enter your details to continue to payment.</p>
+      {organization?.accepting_payments === false ? (
+        <CheckoutUnavailable orgName={organization.org_name} />
+      ) : (
+        <>
+        <h3 className="text-lg font-medium text-slate-900 tracking-tight">Your details</h3>
+        <p className="mt-1 mb-6 text-sm text-slate-500">Enter your details to continue to payment.</p>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="name" className={checkoutLabelClass}>
-            Full name
-          </Label>
-          <Input
-            id="name"
-            autoComplete="name"
-            placeholder="Enter your full name"
-            value={formData.name}
-            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-            required
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="name" className={checkoutLabelClass}>
+              Full name
+            </Label>
+            <Input
+              id="name"
+              autoComplete="name"
+              placeholder="Enter your full name"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              required
+              disabled={submitting}
+              className={checkoutInputClass}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="email" className={checkoutLabelClass}>
+              Email address
+            </Label>
+            <Input
+              id="email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="Enter your email address"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              required
+              disabled={submitting}
+              className={checkoutInputClass}
+            />
+          </div>
+
+          <Button
+            type="submit"
             disabled={submitting}
-            className={checkoutInputClass}
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="email" className={checkoutLabelClass}>
-            Email address
-          </Label>
-          <Input
-            id="email"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            placeholder="Enter your email address"
-            value={formData.email}
-            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-            required
-            disabled={submitting}
-            className={checkoutInputClass}
-          />
-        </div>
-
-        <Button
-          type="submit"
-          disabled={submitting}
-          className="group w-full h-12 rounded-xl text-sm font-medium bg-slate-900 text-white hover:bg-slate-800 transition-all duration-200 active:scale-[0.98] !mt-6"
-        >
-          {submitting ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Processing
-            </>
-          ) : (
-            <>
-              Subscribe for {formatCurrency(plan.price, plan.currency || "NGN")}/{intervalText}
-              <ChevronRight className="h-4 w-4 ml-1 opacity-70 transition-transform duration-200 group-hover:translate-x-0.5" />
-            </>
-          )}
-        </Button>
-      </form>
+            className="group w-full h-12 rounded-xl text-sm font-medium bg-slate-900 text-white hover:bg-slate-800 transition-all duration-200 active:scale-[0.98] !mt-6"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Opening secure checkout
+              </>
+            ) : (
+              <>
+                Subscribe for {formatCurrency(plan.price, plan.currency || "NGN")}/{intervalText}
+                <ChevronRight className="h-4 w-4 ml-1 opacity-70 transition-transform duration-200 group-hover:translate-x-0.5" />
+              </>
+            )}
+          </Button>
+        </form>
+        </>
+      )}
     </CheckoutLayout>
   );
 };

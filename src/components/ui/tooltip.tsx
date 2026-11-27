@@ -17,7 +17,7 @@ const TooltipContent = React.forwardRef<
     ref={ref}
     sideOffset={sideOffset}
     className={cn(
-      "z-50 overflow-hidden rounded-md border bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
+      "z-50 overflow-hidden rounded-lg border border-black/[0.06] bg-popover px-3 py-1.5 text-[13px] text-popover-foreground shadow-[0_8px_24px_-6px_rgba(0,0,0,0.16)] origin-[--radix-tooltip-content-transform-origin] animate-in fade-in-0 zoom-in-[0.96] duration-150 ease-apple data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
       className,
     )}
     {...props}
@@ -35,18 +35,17 @@ TooltipArrow.displayName = TooltipPrimitive.Arrow.displayName;
 
 
 // Extended tooltip content class for the sidebar
+// Sidebar hints: a compact dark label in the style of macOS menu-bar tooltips
 export const sidebarTooltipContentClass =
-  "z-[200] overflow-visible rounded-xl border-2 border-violet-400/50 " +
-  "bg-gradient-to-br from-white via-white to-violet-50/90 backdrop-blur-md " +
-  "max-w-[240px] px-4 py-2.5 text-sm font-semibold leading-snug tracking-wide text-violet-900 " +
-  "shadow-[0_16px_48px_-12px_rgba(91,33,182,0.55),0_8px_24px_-8px_rgba(15,23,42,0.2)] " +
-  "ring-2 ring-white/80 " +
-  "animate-in fade-in-0 zoom-in-95 duration-300 ease-out " +
-  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:duration-200 " +
-  "data-[side=right]:slide-in-from-left-4";
+  "z-[200] overflow-visible rounded-[10px] border border-white/10 " +
+  "bg-[#1d1d1f]/95 backdrop-blur-xl " +
+  "max-w-[240px] px-3 py-2 text-[12px] font-medium leading-snug tracking-[-0.005em] text-white/90 " +
+  "shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)] " +
+  "animate-in fade-in-0 zoom-in-[0.96] duration-200 ease-apple " +
+  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-100 " +
+  "data-[side=right]:slide-in-from-left-1";
 
-export const sidebarTooltipArrowClass =
-  "fill-white drop-shadow-[0_4px_12px_rgba(91,33,182,0.4)]";
+export const sidebarTooltipArrowClass = "fill-[#1d1d1f]/95";
 
 
 

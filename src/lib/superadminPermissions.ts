@@ -41,6 +41,7 @@ export const ACTION_DEPARTMENTS: Record<string, SuperadminDepartment[]> = {
   get_platform_stats: ['auditor', 'it_admin', 'marketing'],
   get_all_organizations: ['auditor', 'it_admin'],
   get_organization_details: ['auditor', 'it_admin'],
+  get_organization_payments: ['auditor', 'it_admin'],
   get_organization_analytics: ['auditor'],
   get_payout_requests: ['auditor'],
   approve_payout: ['auditor'],
@@ -50,6 +51,8 @@ export const ACTION_DEPARTMENTS: Record<string, SuperadminDepartment[]> = {
   get_audit_logs: ['auditor'],
   send_email: ['marketing'],
   update_api_keys: ['it_admin'],
+  assign_platform_key: ['it_admin'],
+  revoke_platform_key: ['it_admin'],
 };
 
 export function matchRoutePermission(pathname: string): string | null {

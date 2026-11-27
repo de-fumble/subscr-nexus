@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
-import { Key, Save, Shield, Lock, FileCheck, Building2, Link2, Link2Off, Webhook, Copy, Rocket } from "lucide-react";
+import { Key, Save, Shield, Lock, FileCheck, Building2, Link2, Link2Off, Webhook, Copy, Rocket, Loader2 } from "lucide-react";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 import { useOrgRole } from "@/hooks/useOrgRole";
 import { RestrictedPage } from "@/components/RestrictedPage";
@@ -17,6 +17,7 @@ import { CompanyAccountSection } from "@/components/CompanyAccountSection";
 import { LicenseRequestDialog } from "@/components/LicenseRequestDialog";
 import { KYCSection } from "@/components/KYCSection";
 import { SettingsPageSkeleton } from "@/components/DashboardSkeleton";
+import { usePaymentAccess } from "@/hooks/usePaymentAccess";
 import { FloatingSupport } from "@/components/FloatingSupport";
 
 export default function DashboardSettings() {
@@ -31,7 +32,8 @@ export default function DashboardSettings() {
     org_name: string;
     email: string;
     paystack_public_key: string | null;
-    paystack_secret_key: string | null;
+    paystack_connected: boolean | null;
+    paystack_key_last4?: string | null;
     logo_url?: string | null;
     kyc_verified?: boolean;
     kyc_submitted_at?: string | null;
@@ -40,10 +42,25 @@ export default function DashboardSettings() {
     bank_name?: string | null;
     recurra_handling_request?: boolean | null;
     recurra_keys_managed?: boolean | null;
+    uses_platform_key?: boolean | null;
   } | null>(null);
   const [currentLicense, setCurrentLicense] = useState<any>(null);
   const [publicKey, setPublicKey] = useState("");
   const [secretKey, setSecretKey] = useState("");
+  const paymentAccess = usePaymentAccess(organization?.id);
+  const [requestingPlatformKey, setRequestingPlatformKey] = useState(false);
+  const requestPlatformKey = async () => {
+    setRequestingPlatformKey(true);
+    try {
+      await paymentAccess.request();
+      setOrganization((org) => (org ? { ...org, recurra_handling_request: true } : org));
+      toast.success("Request sent. Recurra will assign the platform key.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't send the request");
+    } finally {
+      setRequestingPlatformKey(false);
+    }
+  };
   const [userEmail, setUserEmail] = useState<string | undefined>();
   const [hasExistingKeys, setHasExistingKeys] = useState(false);
 
@@ -67,7 +84,7 @@ export default function DashboardSettings() {
 
       const { data: ownedOrg } = await supabase
         .from("organizations")
-        .select("id, org_name, email, paystack_public_key, paystack_secret_key, logo_url, kyc_verified, kyc_submitted_at, account_number, account_name, bank_name, recurra_handling_request, recurra_keys_managed")
+        .select("id, org_name, email, paystack_public_key, paystack_connected, paystack_key_last4, uses_platform_key, logo_url, kyc_verified, kyc_submitted_at, account_number, account_name, bank_name, recurra_handling_request, recurra_keys_managed")
         .eq("user_id", user.id)
         .maybeSingle();
 
@@ -84,7 +101,7 @@ export default function DashboardSettings() {
         if (membership) {
           const { data: memberOrg } = await supabase
             .from("organizations")
-            .select("id, org_name, email, paystack_public_key, paystack_secret_key, logo_url, kyc_verified, kyc_submitted_at, account_number, account_name, bank_name, recurra_handling_request, recurra_keys_managed")
+            .select("id, org_name, email, paystack_public_key, paystack_connected, paystack_key_last4, uses_platform_key, logo_url, kyc_verified, kyc_submitted_at, account_number, account_name, bank_name, recurra_handling_request, recurra_keys_managed")
             .eq("id", membership.org_id)
             .maybeSingle();
 
@@ -98,7 +115,7 @@ export default function DashboardSettings() {
       }
 
       setOrganization(orgData);
-      setHasExistingKeys(!!(orgData.paystack_public_key && orgData.paystack_secret_key) || !!orgData.recurra_keys_managed);
+      setHasExistingKeys(!!(orgData.paystack_public_key && orgData.paystack_connected) || !!orgData.uses_platform_key);
 
       // Fetch current license
       if (orgData) {
@@ -136,17 +153,27 @@ export default function DashboardSettings() {
 
     setSaving(true);
     try {
-      const { error } = await supabase
-        .from("organizations")
-        .update({
-          paystack_public_key: publicKey,
-          paystack_secret_key: secretKey,
-        })
-        .eq("id", organization?.id);
+      // Keys go straight to the server, which checks them with Paystack and stores the
+      // secret encrypted. Nothing sends it back to the browser.
+      const { data, error } = await supabase.functions.invoke("manage-paystack-keys", {
+        body: { action: "save", publicKey: publicKey.trim(), secretKey: secretKey.trim() },
+      });
+      // Clear the fields straight away, whatever happens
+      setSecretKey("");
+      if (error || data?.error) {
+        let message = data?.error as string | undefined;
+        if (!message && error && "context" in error) {
+          try {
+            message = (await (error as { context: Response }).context.json())?.error;
+          } catch {
+            /* not JSON */
+          }
+        }
+        toast.error(message || "Couldn't save the keys");
+        return;
+      }
 
-      if (error) throw error;
-
-      toast.success("API keys updated successfully");
+      toast.success(`Paystack connected · key ending ${data.key_last4}`);
 
       // Auto-sync Paystack data immediately after updating the keys
       toast.info("Syncing Paystack data... This may take a moment.");
@@ -261,15 +288,17 @@ export default function DashboardSettings() {
                         {hasExistingKeys && <Shield className="h-4 w-4 text-emerald-500" />}
                       </h2>
                       <p className="text-[12px] text-black/40 dark:text-white/40 mt-1 font-normal">
-                        {organization?.recurra_keys_managed 
-                          ? "Your payment processing is managed by Recurra."
+                        {organization?.uses_platform_key
+                          ? "Payments run through Recurra's platform key."
                           : hasExistingKeys
                             ? "Your Paystack account is actively connected and processing."
-                            : "Connect your Paystack API keys to unlock unlimited plans."}
+                            : paymentAccess.requested
+                              ? "You've asked for the Recurra platform key. Plans and payments unlock once it's assigned."
+                              : "Required to create plans and take payments. Add your own keys or request Recurra's platform key."}
                       </p>
                     </div>
                     <div className="shrink-0 mt-4 sm:mt-0" onClick={(e) => e.stopPropagation()}>
-                      {organization?.recurra_keys_managed ? (
+                      {organization?.uses_platform_key || (organization?.recurra_keys_managed && hasExistingKeys) ? (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400">
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
                           Managed by Recurra
@@ -290,6 +319,25 @@ export default function DashboardSettings() {
                 </AccordionTrigger>
                 {!hasExistingKeys && !organization?.recurra_keys_managed && (
                   <AccordionContent className="px-6 pb-6 pt-2 relative z-10 border-t border-black/5 dark:border-white/5">
+                    <div className="mt-4 flex flex-col gap-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-4 sm:flex-row sm:items-center">
+                      <p className="flex-1 text-[12px] leading-relaxed text-black/65 dark:text-white/60">
+                        {paymentAccess.requested
+                          ? "Request sent. Recurra will assign the platform key; you can still add your own keys below instead."
+                          : "No Paystack account? Ask Recurra for its platform key and payments will run through Recurra."}
+                      </p>
+                      {!paymentAccess.requested && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={requestingPlatformKey}
+                          onClick={requestPlatformKey}
+                          className="shrink-0 rounded-lg"
+                        >
+                          {requestingPlatformKey && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                          Request platform key
+                        </Button>
+                      )}
+                    </div>
                     <div className="mt-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 text-[12px] text-black/60 dark:text-white/60">
                       <p className="font-semibold text-black dark:text-white mb-2 flex items-center gap-1.5">
                         <Rocket className="h-3.5 w-3.5" /> Benefits of connecting your Paystack:
@@ -321,7 +369,7 @@ export default function DashboardSettings() {
                       </h2>
                       <p className="text-[12px] text-black/40 dark:text-white/40 font-normal">
                         {hasExistingKeys
-                          ? "Your API keys are configured. You can safely update them below."
+                          ? `Connected${organization?.paystack_key_last4 ? ` · secret key ending ${organization.paystack_key_last4}` : ""}. Keys are stored encrypted and can't be viewed, only replaced.`
                           : "Configure your securely encrypted Paystack API keys to process payments"}
                       </p>
                     </div>

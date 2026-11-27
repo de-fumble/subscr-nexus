@@ -57,7 +57,7 @@ export function FailedPaymentsDialog({ children }: FailedPaymentsDialogProps) {
       let org = null;
       const { data: ownedOrg } = await supabase
         .from("organizations")
-        .select("id, paystack_secret_key")
+        .select("id, paystack_connected")
         .eq("user_id", user.id)
         .maybeSingle();
 
@@ -72,14 +72,14 @@ export function FailedPaymentsDialog({ children }: FailedPaymentsDialogProps) {
         if (membership) {
           const { data: memberOrg } = await supabase
             .from("organizations")
-            .select("id, paystack_secret_key")
+            .select("id, paystack_connected")
             .eq("id", membership.org_id)
             .maybeSingle();
           org = memberOrg;
         }
       }
 
-      if (!org?.paystack_secret_key) {
+      if (!org?.paystack_connected) {
         toast.error("Paystack keys not configured");
         return;
       }

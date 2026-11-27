@@ -1,289 +1,214 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useSuperadmin } from "@/hooks/useSuperadmin";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Loader2, ArrowLeft, CheckCircle, XCircle, Clock } from "lucide-react";
-import { PremiumLoader, PremiumSpinner } from "@/components/PremiumLoader";
+import { Banknote, CheckCircle, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
+import { useSuperadmin } from "@/hooks/useSuperadmin";
+import { PremiumLoader } from "@/components/PremiumLoader";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { ReasonDialog } from "@/components/AdminDialogs";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+  AdminPage,
+  EmptyState,
+  Initials,
+  Panel,
+  StatusPill,
+  formatDate,
+  listDivider,
+  naira,
+  rowPositiveButton,
+  rowPrimaryButton,
+  rowSecondaryButton,
+  titleCase,
+  toneForStatus,
+} from "@/components/pageKit";
+import { cn } from "@/lib/utils";
+
+type Status = "pending" | "approved" | "completed" | "rejected" | "all";
+
+const STATUS_OPTIONS = [
+  { value: "pending", label: "Pending" },
+  { value: "approved", label: "Approved" },
+  { value: "completed", label: "Completed" },
+  { value: "rejected", label: "Rejected" },
+  { value: "all", label: "All" },
+] as const;
+
+const EMPTY: Record<Status, { title: string; description: string }> = {
+  pending: { title: "No pending payouts", description: "New payout requests from organisations land here for review." },
+  approved: { title: "Nothing awaiting transfer", description: "Approved payouts wait here until they're marked as paid." },
+  completed: { title: "No completed payouts", description: "Payouts appear here once the money has been sent." },
+  rejected: { title: "No rejected payouts", description: "Declined requests are kept here for reference." },
+  all: { title: "No payout requests", description: "Requests from organisations will appear here." },
+};
 
 export default function SuperAdminPayouts() {
-  const navigate = useNavigate();
   const { hasPanelAccess, loading: authLoading, invokeSuperadmin } = useSuperadmin();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [payouts, setPayouts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [selectedPayout, setSelectedPayout] = useState<any>(null);
-  const [rejectReason, setRejectReason] = useState("");
-  const [actionLoading, setActionLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState("pending");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<Status>("pending");
 
   useEffect(() => {
-    if (hasPanelAccess) {
-      fetchPayouts();
-    }
+    if (hasPanelAccess) fetchPayouts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasPanelAccess, activeTab]);
 
   const fetchPayouts = async () => {
     setLoading(true);
     try {
       const status = activeTab === "all" ? undefined : activeTab;
-      const data = await invokeSuperadmin('get_payout_requests', { status });
+      const data = await invokeSuperadmin("get_payout_requests", { status });
       setPayouts(data.payout_requests);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-      toast.error(error.message || 'Failed to fetch payouts');
+      toast.error(error.message || "Failed to fetch payouts");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleApprove = async (payoutId: string) => {
-    setActionLoading(true);
+  const run = async (id: string, action: string, params: Record<string, unknown>, success: string) => {
+    setBusyId(id);
     try {
-      await invokeSuperadmin('approve_payout', { request_id: payoutId });
-      toast.success('Payout approved');
+      await invokeSuperadmin(action, { request_id: id, ...params });
+      toast.success(success);
       fetchPayouts();
+      return true;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-      toast.error(error.message || 'Failed to approve payout');
+      toast.error(error.message || "Something went wrong");
+      return false;
     } finally {
-      setActionLoading(false);
+      setBusyId(null);
     }
   };
 
-  const handleReject = async () => {
+  const handleReject = async (reason: string) => {
     if (!selectedPayout) return;
-    setActionLoading(true);
-    try {
-      await invokeSuperadmin('reject_payout', { request_id: selectedPayout.id, reason: rejectReason });
-      toast.success('Payout rejected');
+    const ok = await run(selectedPayout.id, "reject_payout", { reason }, "Payout rejected");
+    if (ok) {
       setRejectDialogOpen(false);
       setSelectedPayout(null);
-      setRejectReason("");
-      fetchPayouts();
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to reject payout');
-    } finally {
-      setActionLoading(false);
     }
   };
 
-  const handleComplete = async (payoutId: string) => {
-    setActionLoading(true);
-    try {
-      await invokeSuperadmin('complete_payout', { request_id: payoutId });
-      toast.success('Payout marked as completed');
-      fetchPayouts();
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to complete payout');
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  if (authLoading) return <PremiumLoader fullScreen message="Authenticating..." variant="list" />;
+  if (!hasPanelAccess) return null;
 
-  const openRejectDialog = (payout: any) => {
-    setSelectedPayout(payout);
-    setRejectDialogOpen(true);
-  };
-
-  if (authLoading) {
-    return <PremiumLoader fullScreen message="Authenticating..." />;
-  }
-
-  if (!hasPanelAccess) {
-    return null;
-  }
+  const total = payouts.reduce((sum, p) => sum + (p.amount || 0), 0);
 
   return (
-    <div className="container py-8 max-w-7xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" onClick={() => navigate('/superadmin')}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Payout Requests</h1>
-          <p className="text-muted-foreground mt-1">Manage organization payout requests</p>
+    <AdminPage title="Payouts" description="Review what organisations have asked to withdraw, then mark it paid once sent.">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="-mx-4 overflow-x-auto px-4 scrollbar-hide sm:mx-0 sm:px-0">
+          <SegmentedControl<Status> label="Status" value={activeTab} onChange={setActiveTab} options={STATUS_OPTIONS} className="[&_button]:px-3.5 [&_button]:py-1.5 [&_button]:text-[12px]" />
         </div>
+        {!loading && payouts.length > 0 && (
+          <p className="px-1 text-[13px] text-black/50 tabular-nums dark:text-white/45">
+            {payouts.length} request{payouts.length === 1 ? "" : "s"} · <span className="font-semibold text-black dark:text-white">{naira(total)}</span>
+          </p>
+        )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="bg-muted/50">
-          <TabsTrigger value="pending">Pending</TabsTrigger>
-          <TabsTrigger value="approved">Approved</TabsTrigger>
-          <TabsTrigger value="completed">Completed</TabsTrigger>
-          <TabsTrigger value="rejected">Rejected</TabsTrigger>
-          <TabsTrigger value="all">All</TabsTrigger>
-        </TabsList>
+      <Panel>
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="h-5 w-5 animate-spin text-black/30 dark:text-white/30" />
+          </div>
+        ) : payouts.length === 0 ? (
+          <EmptyState icon={activeTab === "pending" ? CheckCircle2 : Banknote} tone={activeTab === "pending" ? "positive" : "neutral"} {...EMPTY[activeTab]} />
+        ) : (
+          <ul key={activeTab} className={cn("stagger-rows", listDivider)}>
+            {payouts.map((payout) => {
+              const org = payout.organizations;
+              const busy = busyId === payout.id;
+              return (
+                <li key={payout.id} className="flex flex-col gap-3 px-4 py-4 sm:px-5 md:flex-row md:items-center md:gap-5">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <Initials name={org?.org_name} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-[14px] font-semibold text-black dark:text-white">{org?.org_name || "Unknown organisation"}</p>
+                          <p className="truncate text-[12px] text-black/45 dark:text-white/40">{org?.email}</p>
+                        </div>
+                        <p className="shrink-0 text-[17px] font-semibold tracking-[-0.02em] text-black tabular-nums md:hidden dark:text-white">{naira(payout.amount)}</p>
+                      </div>
 
-        <TabsContent value={activeTab}>
-          <Card className="border-black/5 dark:border-white/5 shadow-sm overflow-hidden">
-            <CardHeader className="bg-muted/30 border-b border-border/50">
-              <CardTitle className="capitalize">{activeTab} Payouts</CardTitle>
-              <CardDescription>
-                {activeTab === "pending" && "Review and process pending payout requests"}
-                {activeTab === "approved" && "Payouts that have been approved and are awaiting completion"}
-                {activeTab === "completed" && "Successfully completed payouts"}
-                {activeTab === "rejected" && "Rejected payout requests"}
-                {activeTab === "all" && "All payout requests"}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-0">
-              {loading ? (
-                <PremiumLoader size="lg" message="Loading payouts..." fullScreen={false} />
-              ) : (
-                <Table>
-                  <TableHeader className="bg-muted/10">
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="pl-6">Organization</TableHead>
-                      <TableHead>Bank Details</TableHead>
-                      <TableHead className="text-right">Amount</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Requested</TableHead>
-                      <TableHead>Processed</TableHead>
-                      <TableHead>Request Notes</TableHead>
-                      <TableHead className="pr-6"></TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {payouts.map((payout) => (
-                      <TableRow key={payout.id} className="hover:bg-muted/30 transition-colors">
-                        <TableCell className="pl-6">
-                          <div>
-                            <p className="font-medium">{payout.organizations?.org_name}</p>
-                            <p className="text-xs text-muted-foreground mt-0.5">{payout.organizations?.email}</p>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {payout.organizations?.bank_name ? (
-                            <div className="text-sm">
-                              <p className="font-medium text-foreground">{payout.organizations?.bank_name}</p>
-                              <p className="text-muted-foreground text-xs mt-0.5">{payout.organizations?.account_number}</p>
-                              <p className="text-xs text-muted-foreground mt-0.5">{payout.organizations?.account_name}</p>
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground text-sm italic">No bank details</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right font-medium text-lg">₦{payout.amount.toLocaleString()}</TableCell>
-                        <TableCell>
-                          <Badge variant={
-                            payout.status === 'completed' ? 'default' :
-                            payout.status === 'pending' ? 'secondary' :
-                            payout.status === 'approved' ? 'outline' :
-                            'destructive'
-                          } className={
-                            payout.status === 'completed' ? 'bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 shadow-none' :
-                            payout.status === 'pending' ? 'bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 border-none shadow-none' :
-                            payout.status === 'approved' ? 'bg-blue-500/10 text-blue-600 hover:bg-blue-500/20 border-none shadow-none' :
-                            'bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 shadow-none'
-                          }>
-                            <span className="capitalize">{payout.status}</span>
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {new Date(payout.requested_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {payout.processed_at ? new Date(payout.processed_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '-'}
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate text-muted-foreground">{payout.notes || '-'}</TableCell>
-                        <TableCell className="pr-6">
-                          <div className="flex gap-2 justify-end">
-                            {payout.status === 'pending' && (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
-                                  onClick={() => handleApprove(payout.id)}
-                                  disabled={actionLoading}
-                                >
-                                  <CheckCircle className="h-4 w-4 mr-1.5" />
-                                  Approve
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="destructive"
-                                  onClick={() => openRejectDialog(payout)}
-                                  disabled={actionLoading}
-                                >
-                                  <XCircle className="h-4 w-4 mr-1.5" />
-                                  Reject
-                                </Button>
-                              </>
-                            )}
-                            {payout.status === 'approved' && (
-                              <Button
-                                size="sm"
-                                onClick={() => handleComplete(payout.id)}
-                                disabled={actionLoading}
-                              >
-                                <Clock className="h-4 w-4 mr-1.5" />
-                                Complete
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {payouts.length === 0 && (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
-                          No {activeTab} payout requests found
-                        </TableCell>
-                      </TableRow>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-black/50 dark:text-white/45">
+                        <StatusPill tone={payout.status === "approved" ? "info" : toneForStatus(payout.status)}>{titleCase(payout.status)}</StatusPill>
+                        <span className="tabular-nums">Requested {formatDate(payout.requested_at)}</span>
+                        {payout.processed_at && <span className="tabular-nums">Processed {formatDate(payout.processed_at)}</span>}
+                      </div>
+
+                      {org?.bank_name ? (
+                        <p className="mt-2 text-[12px] text-black/60 dark:text-white/55">
+                          <span className="font-medium text-black/75 dark:text-white/75">{org.bank_name}</span>
+                          <span className="font-mono tabular-nums"> · {org.account_number}</span>
+                          {org.account_name && <span> · {org.account_name}</span>}
+                        </p>
+                      ) : (
+                        <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-400">No bank details on file</p>
+                      )}
+                      {payout.notes && <p className="mt-1.5 line-clamp-2 text-[12px] italic text-black/45 dark:text-white/40">“{payout.notes}”</p>}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 md:w-auto">
+                    <p className="hidden min-w-[110px] text-right text-[17px] font-semibold tracking-[-0.02em] text-black tabular-nums md:block dark:text-white">
+                      {naira(payout.amount)}
+                    </p>
+                    {payout.status === "pending" && (
+                      <>
+                        <button
+                          onClick={() => {
+                            setSelectedPayout(payout);
+                            setRejectDialogOpen(true);
+                          }}
+                          disabled={busy}
+                          className={rowSecondaryButton}
+                        >
+                          <XCircle className="h-3.5 w-3.5" /> Reject
+                        </button>
+                        <button onClick={() => run(payout.id, "approve_payout", {}, "Payout approved")} disabled={busy} className={rowPositiveButton}>
+                          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />} Approve
+                        </button>
+                      </>
                     )}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+                    {payout.status === "approved" && (
+                      <button onClick={() => run(payout.id, "complete_payout", {}, "Payout marked as paid")} disabled={busy} className={rowPrimaryButton}>
+                        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clock className="h-3.5 w-3.5" />} Mark paid
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
 
-      {/* Reject Dialog */}
-      <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Reject Payout Request</DialogTitle>
-            <DialogDescription>
-              Please provide a reason for rejecting this payout request.
-            </DialogDescription>
-          </DialogHeader>
-          <Textarea
-            placeholder="Reason for rejection..."
-            value={rejectReason}
-            onChange={(e) => setRejectReason(e.target.value)}
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRejectDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={handleReject} disabled={actionLoading || !rejectReason}>
-              {actionLoading && <PremiumSpinner className="mr-2" />}
-              Reject
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+      <ReasonDialog
+        open={rejectDialogOpen}
+        onOpenChange={setRejectDialogOpen}
+        title="Reject payout"
+        description="The organisation will see your reason and can submit a new request."
+        summary={
+          selectedPayout && (
+            <div className="flex items-center justify-between gap-3">
+              <span className="truncate text-[13px] font-medium text-black dark:text-white">{selectedPayout.organizations?.org_name}</span>
+              <span className="text-[15px] font-semibold text-black tabular-nums dark:text-white">{naira(selectedPayout.amount)}</span>
+            </div>
+          )
+        }
+        confirmLabel="Reject payout"
+        destructive
+        loading={!!selectedPayout && busyId === selectedPayout.id}
+        onConfirm={handleReject}
+      />
+    </AdminPage>
   );
 }

@@ -1,13 +1,9 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle, ArrowRight } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { CheckoutResult } from "@/components/CheckoutLayout";
 
-import { PremiumLoader } from "@/components/PremiumLoader";
 const SubscriptionCallback = () => {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const [verifying, setVerifying] = useState(true);
 
   const reference = searchParams.get("reference");
@@ -24,44 +20,28 @@ const SubscriptionCallback = () => {
 
   if (verifying) {
     return (
-      <PremiumLoader message="Verifying your payment" />
+      <CheckoutResult
+        status="verifying"
+        title="Confirming your subscription"
+        message="This only takes a moment. Please keep this page open."
+      />
     );
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-background to-primary/5 flex items-center justify-center p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center space-y-4">
-          <div className="mx-auto w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center">
-            <CheckCircle className="h-10 w-10 text-primary" />
-          </div>
-          <div>
-            <CardTitle className="text-2xl">Subscription Successful!</CardTitle>
-            <CardDescription className="mt-2">
-              Your payment has been processed successfully
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="bg-muted/50 rounded-lg p-4 space-y-2">
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Transaction Reference</span>
-              <span className="text-xs">{reference || "N/A"}</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Status</span>
-              <span className="font-medium text-primary">
-                {status === "success" ? "Completed" : "Processing"}
-              </span>
-            </div>
-          </div>
-
-          <p className="text-sm text-center text-muted-foreground">
-            The receipt for this transaction has been forwarded to your registered email address
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+    <CheckoutResult
+      status="success"
+      title="Subscription successful"
+      message="Your payment has been processed successfully."
+      details={[
+        { label: "Transaction reference", value: <span className="font-mono text-[13px]">{reference || "N/A"}</span> },
+        {
+          label: "Status",
+          value: <span className="text-accent">{status === "success" ? "Completed" : "Processing"}</span>,
+        },
+      ]}
+      note="The receipt for this transaction has been forwarded to your registered email address."
+    />
   );
 };
 

@@ -555,8 +555,11 @@ export type Database = {
           logo_url: string | null
           monthly_revenue: string | null
           org_name: string
+          paystack_connected: boolean
+          paystack_key_last4: string | null
+          paystack_keys_updated_at: string | null
+          uses_platform_key: boolean
           paystack_public_key: string | null
-          paystack_secret_key: string | null
           recurra_handling_request: boolean | null
           recurra_keys_managed: boolean | null
           registration_document_url: string | null
@@ -587,8 +590,11 @@ export type Database = {
           logo_url?: string | null
           monthly_revenue?: string | null
           org_name: string
+          paystack_connected?: boolean
+          paystack_key_last4?: string | null
+          paystack_keys_updated_at?: string | null
+          uses_platform_key?: boolean
           paystack_public_key?: string | null
-          paystack_secret_key?: string | null
           recurra_handling_request?: boolean | null
           recurra_keys_managed?: boolean | null
           registration_document_url?: string | null
@@ -619,8 +625,11 @@ export type Database = {
           logo_url?: string | null
           monthly_revenue?: string | null
           org_name?: string
+          paystack_connected?: boolean
+          paystack_key_last4?: string | null
+          paystack_keys_updated_at?: string | null
+          uses_platform_key?: boolean
           paystack_public_key?: string | null
-          paystack_secret_key?: string | null
           recurra_handling_request?: boolean | null
           recurra_keys_managed?: boolean | null
           registration_document_url?: string | null
@@ -1002,6 +1011,16 @@ export type Database = {
       }
     }
     Views: {
+      organization_profiles: {
+        Row: {
+          accepting_payments: boolean | null
+          email: string | null
+          id: string | null
+          logo_url: string | null
+          org_name: string | null
+        }
+        Relationships: []
+      }
       organization_balances: {
         Row: {
           available_balance: number | null

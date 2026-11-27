@@ -12,7 +12,7 @@ export const pageWrap =
 
 /** Max-width centered content container */
 export const pageInner =
-  "max-w-[1100px] mx-auto px-6 pt-8 pb-16 space-y-7";
+  "content-reveal max-w-[1100px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-16 space-y-7";
 
 /** Apple-style white card with shadow only (no border) */
 export const card =

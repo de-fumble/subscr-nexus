@@ -1,40 +1,32 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Progress } from "@/components/ui/progress";
-import { Loader2, Search, RefreshCw, Filter, FileText, Download, Trash2, Clock, Pause, Play } from "lucide-react";
-
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { ChevronDown, Clock, Download, FileText, Loader2, Pause, Play, RefreshCw, SearchX, Trash2 } from "lucide-react";
 import { PremiumSpinner } from "@/components/PremiumLoader";
+import {
+  EmptyState,
+  Pager,
+  Panel,
+  SearchField,
+  StatusPill,
+  formatDateTime,
+  headerIconButton,
+  headerSecondaryButton,
+  headerPrimaryButton,
+  listDivider,
+  titleCase,
+  type Tone,
+} from "@/components/pageKit";
+import { primaryActionClass, secondaryActionClass, sheetDescriptionClass, sheetTitleClass } from "@/components/payments/paymentKit";
+import { APPLE_FONT } from "@/lib/appleLayout";
+import { cn } from "@/lib/utils";
+
 const RETENTION_MS = 72 * 60 * 60 * 1000; // 72 hours in ms
 const PAUSE_KEY = (orgId?: string) => `log_retention_paused_${orgId ?? "superadmin"}`;
 const CYCLE_START_KEY = (orgId?: string) => `log_cycle_start_${orgId ?? "superadmin"}`;
+const PAGE_SIZE = 25;
 
 interface AuditLog {
   id: string;
@@ -56,19 +48,19 @@ interface AuditLogViewerProps {
   showRetentionControls?: boolean;
 }
 
-const ACTION_COLORS: Record<string, string> = {
-  create: "bg-green-500/20 text-green-700 dark:text-green-400",
-  update: "bg-blue-500/20 text-blue-700 dark:text-blue-400",
-  delete: "bg-red-500/20 text-red-700 dark:text-red-400",
-  suspend: "bg-orange-500/20 text-orange-700 dark:text-orange-400",
-  restore: "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400",
-  approve: "bg-purple-500/20 text-purple-700 dark:text-purple-400",
-  reject: "bg-rose-500/20 text-rose-700 dark:text-rose-400",
-  login: "bg-cyan-500/20 text-cyan-700 dark:text-cyan-400",
-};
+const ACTION_TONES: [string, Tone][] = [
+  ["delete", "critical"],
+  ["reject", "critical"],
+  ["suspend", "warning"],
+  ["create", "positive"],
+  ["restore", "positive"],
+  ["approve", "accent"],
+  ["update", "info"],
+  ["login", "neutral"],
+];
 
 const MODULE_OPTIONS = [
-  { value: "all", label: "All Modules" },
+  { value: "all", label: "All modules" },
   { value: "subscribers", label: "Subscribers" },
   { value: "plans", label: "Plans" },
   { value: "staff", label: "Staff" },
@@ -77,6 +69,11 @@ const MODULE_OPTIONS = [
   { value: "payout", label: "Payouts" },
   { value: "organization", label: "Organization" },
 ];
+
+const EMPTY_FILTERS = { search: "", module: "all", dateFrom: "", dateTo: "" };
+
+const fieldClass =
+  "h-9 w-full rounded-[10px] bg-black/[0.05] px-3 text-base text-black outline-none transition-[background-color,box-shadow] duration-150 ease-apple focus:bg-white focus:shadow-[0_0_0_3px_hsl(var(--accent)/0.15),0_0_0_1px_hsl(var(--accent)/0.4)] sm:text-[13px] dark:bg-white/[0.08] dark:text-white";
 
 function formatCountdown(ms: number) {
   if (ms <= 0) return "00:00:00";
@@ -87,32 +84,44 @@ function formatCountdown(ms: number) {
   return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
 }
 
-export function AuditLogViewer({
-  orgId,
-  isSuperadmin = false,
-  isPremium = false,
-  showRetentionControls = false,
-}: AuditLogViewerProps) {
+const toneForAction = (action: string): Tone => ACTION_TONES.find(([key]) => action.toLowerCase().includes(key))?.[1] ?? "neutral";
+const humanise = (value: string) => titleCase(value.replace(/_/g, " "));
+const roleOf = (details: unknown) =>
+  details && typeof details === "object" && "role" in details ? String((details as Record<string, unknown>).role) : null;
+
+/** One readable line from a log's details, e.g. "plan: Gold · amount: 5000" */
+function summarise(details: unknown) {
+  if (details == null) return "";
+  if (typeof details !== "object") return String(details);
+  return Object.entries(details as Record<string, unknown>)
+    .filter(([key, value]) => key !== "role" && value != null && value !== "")
+    .map(([key, value]) => `${key.replace(/_/g, " ")}: ${typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+    .join(" · ");
+}
+
+export function AuditLogViewer({ orgId, isSuperadmin = false, isPremium = false, showRetentionControls = false }: AuditLogViewerProps) {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filters, setFilters] = useState({
-    search: "",
-    module: "all",
-    action: "all",
-    dateFrom: "",
-    dateTo: "",
-  });
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [page, setPage] = useState(1);
+  const [expanded, setExpanded] = useState<string | null>(null);
 
   // --- Retention timer state ---
   const [paused, setPaused] = useState<boolean>(() => {
-    try { return localStorage.getItem(PAUSE_KEY(orgId)) === "true"; } catch { return false; }
+    try {
+      return localStorage.getItem(PAUSE_KEY(orgId)) === "true";
+    } catch {
+      return false;
+    }
   });
   const [cycleStart, setCycleStart] = useState<number>(() => {
     try {
       const stored = localStorage.getItem(CYCLE_START_KEY(orgId));
       return stored ? Number(stored) : Date.now();
-    } catch { return Date.now(); }
+    } catch {
+      return Date.now();
+    }
   });
   const [msLeft, setMsLeft] = useState<number>(RETENTION_MS);
   const [showExpiredDialog, setShowExpiredDialog] = useState(false);
@@ -127,76 +136,77 @@ export function AuditLogViewer({
         localStorage.setItem(CYCLE_START_KEY(orgId), String(now));
         setCycleStart(now);
       }
-    } catch {}
+    } catch {
+      /* storage unavailable */
+    }
   }, [orgId]);
 
   // Tick the countdown
   useEffect(() => {
     if (timerRef.current) clearInterval(timerRef.current);
 
-    if (paused) {
-      // Don't tick — just show current remaining
-      const elapsed = Date.now() - cycleStart;
-      setMsLeft(Math.max(0, RETENTION_MS - elapsed));
-      return;
-    }
+    setMsLeft(Math.max(0, RETENTION_MS - (Date.now() - cycleStart)));
+    if (paused) return;
 
     timerRef.current = setInterval(() => {
-      const elapsed = Date.now() - cycleStart;
-      const remaining = RETENTION_MS - elapsed;
+      const remaining = RETENTION_MS - (Date.now() - cycleStart);
       if (remaining <= 0) {
         setMsLeft(0);
-        clearInterval(timerRef.current!);
+        if (timerRef.current) clearInterval(timerRef.current);
         setShowExpiredDialog(true);
       } else {
         setMsLeft(remaining);
       }
     }, 1000);
 
-    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
   }, [paused, cycleStart]);
 
   const togglePause = () => {
     const next = !paused;
     setPaused(next);
-    try { localStorage.setItem(PAUSE_KEY(orgId), String(next)); } catch {}
-    toast.info(next ? "Log retention timer paused" : "Log retention timer resumed");
+    try {
+      localStorage.setItem(PAUSE_KEY(orgId), String(next));
+    } catch {
+      /* storage unavailable */
+    }
+    toast.info(next ? "Log retention paused" : "Log retention resumed");
   };
 
-  const fetchLogs = useCallback(async (showRefresh = false) => {
-    if (showRefresh) setRefreshing(true);
-    else setLoading(true);
+  const fetchLogs = useCallback(
+    async (showRefresh = false) => {
+      if (showRefresh) setRefreshing(true);
+      else setLoading(true);
 
-    try {
-      let query = supabase
-        .from("audit_logs")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(200);
+      try {
+        let query = supabase.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(200);
+        if (orgId) query = query.eq("entity_id", orgId);
 
-      if (orgId) {
-        query = query.eq("entity_id", orgId);
+        const { data, error } = await query;
+        if (error) throw error;
+        setLogs(data || []);
+      } catch (error) {
+        console.error("Error fetching logs:", error);
+        toast.error("Failed to load audit logs");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
+    },
+    [orgId],
+  );
 
-      const { data, error } = await query;
-      if (error) throw error;
-      setLogs(data || []);
-      if (showRefresh) toast.success("Logs refreshed");
-    } catch (error: any) {
-      console.error("Error fetching logs:", error);
-      toast.error("Failed to load audit logs");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [orgId]);
-
-  useEffect(() => { fetchLogs(); }, [fetchLogs]);
+  useEffect(() => {
+    fetchLogs();
+  }, [fetchLogs]);
 
   // --- Download logs as plain text ---
   const handleDownload = () => {
-    const lines = logs.map((log) =>
-      `[${new Date(log.created_at).toLocaleString()}] ${log.action.toUpperCase()} | ${log.entity_type} | Module: ${log.module ?? "-"} | Details: ${JSON.stringify(log.details)}`
+    const lines = logs.map(
+      (log) =>
+        `[${new Date(log.created_at).toLocaleString()}] ${log.action.toUpperCase()} | ${log.entity_type} | Module: ${log.module ?? "-"} | Details: ${JSON.stringify(log.details)}`,
     );
     const blob = new Blob([lines.join("\n")], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
@@ -211,319 +221,247 @@ export function AuditLogViewer({
   const handleDeleteAndReset = async () => {
     setDeleting(true);
     try {
-      let query = supabase.from("audit_logs").delete();
-      if (orgId) {
-        query = (query as any).eq("entity_id", orgId);
-      } else {
-        // superadmin — delete all
-        query = (query as any).neq("id", "00000000-0000-0000-0000-000000000000");
-      }
-      const { error } = await query;
+      const base = supabase.from("audit_logs").delete();
+      // Superadmin clears everything; Supabase needs a filter, so match every id
+      const { error } = await (orgId ? base.eq("entity_id", orgId) : base.neq("id", "00000000-0000-0000-0000-000000000000"));
       if (error) throw error;
 
-      // Reset cycle
       const now = Date.now();
-      localStorage.setItem(CYCLE_START_KEY(orgId), String(now));
+      try {
+        localStorage.setItem(CYCLE_START_KEY(orgId), String(now));
+      } catch {
+        /* storage unavailable */
+      }
       setCycleStart(now);
       setMsLeft(RETENTION_MS);
       setShowExpiredDialog(false);
       setLogs([]);
-      toast.success("Logs deleted and 72-hour cycle reset");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to delete logs");
+      toast.success("Logs deleted. A new 72-hour cycle has started.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete logs");
     } finally {
       setDeleting(false);
     }
   };
 
-  const getActionBadgeClass = (action: string) => {
-    for (const [key, value] of Object.entries(ACTION_COLORS)) {
-      if (action.toLowerCase().includes(key)) return value;
-    }
-    return "bg-gray-500/20 text-gray-700 dark:text-gray-400";
-  };
+  const filteredLogs = useMemo(
+    () =>
+      logs.filter((log) => {
+        if (filters.search) {
+          const q = filters.search.toLowerCase();
+          if (!log.action.toLowerCase().includes(q) && !log.entity_type.toLowerCase().includes(q) && !JSON.stringify(log.details).toLowerCase().includes(q)) return false;
+        }
+        if (filters.module !== "all" && log.module !== filters.module) return false;
+        if (filters.dateFrom && new Date(log.created_at) < new Date(filters.dateFrom)) return false;
+        if (filters.dateTo && new Date(log.created_at) > new Date(filters.dateTo + "T23:59:59")) return false;
+        return true;
+      }),
+    [logs, filters],
+  );
 
-  const filteredLogs = logs.filter((log) => {
-    if (filters.search) {
-      const searchLower = filters.search.toLowerCase();
-      if (
-        !log.action.toLowerCase().includes(searchLower) &&
-        !log.entity_type.toLowerCase().includes(searchLower) &&
-        !JSON.stringify(log.details).toLowerCase().includes(searchLower)
-      ) return false;
-    }
-    if (filters.module !== "all" && log.module !== filters.module) return false;
-    if (filters.action !== "all" && !log.action.toLowerCase().includes(filters.action)) return false;
-    if (filters.dateFrom && new Date(log.created_at) < new Date(filters.dateFrom)) return false;
-    if (filters.dateTo && new Date(log.created_at) > new Date(filters.dateTo + "T23:59:59")) return false;
-    return true;
-  });
+  useEffect(() => setPage(1), [filters]);
 
+  const filtering = !!(filters.search || filters.module !== "all" || filters.dateFrom || filters.dateTo);
   const progressPct = Math.max(0, Math.min(100, (msLeft / RETENTION_MS) * 100));
-  const isUrgent = msLeft < 3 * 60 * 60 * 1000; // under 3 hours
+  const urgent = msLeft < 3 * 60 * 60 * 1000 && !paused; // under 3 hours
+  const rows = filteredLogs.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
-    <div className="space-y-4">
-      {/* Premium banner */}
+    <div className="space-y-4" style={{ fontFamily: APPLE_FONT }}>
       {!isSuperadmin && orgId && !isPremium && (
-        <div className="bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 p-3 sm:p-4 rounded-xl flex items-start gap-3">
-          <FileText className="h-4 w-4 sm:h-5 sm:w-5 mt-0.5 shrink-0" />
-          <div className="flex-1 min-w-0">
-            <h4 className="font-semibold mb-1 text-sm sm:text-base">72-Hour Log Retention</h4>
-            <p className="text-xs sm:text-sm">
-              Your organization is on a free or standard plan. Logs older than 72 hours are automatically deleted.
-              Upgrade to Premium for unlimited retention.
-            </p>
-          </div>
+        <div className="flex items-start gap-3 rounded-[14px] bg-amber-500/[0.08] px-4 py-3 dark:bg-amber-500/10">
+          <p className="text-[13px] leading-relaxed text-amber-900/80 dark:text-amber-200/80">
+            <span className="font-semibold text-amber-900 dark:text-amber-200">Logs are kept for 72 hours on your plan.</span> Upgrade to Premium to keep them for good.
+          </p>
         </div>
       )}
 
-      {/* 72-hour countdown bar */}
-      <div className={`rounded-xl border p-4 space-y-3 transition-colors ${
-        isUrgent && !paused
-          ? "border-rose-500/40 bg-rose-500/5"
-          : "border-border/50 bg-muted/20"
-      }`}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Clock className={`h-4 w-4 shrink-0 ${isUrgent && !paused ? "text-rose-500" : "text-muted-foreground"}`} />
+      {/* Retention cycle */}
+      <Panel bodyClassName="p-4 sm:p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <span
+              className={cn(
+                "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+                urgent ? "bg-red-500/10 text-red-600 dark:text-red-400" : "bg-black/[0.05] text-black/50 dark:bg-white/[0.08] dark:text-white/50",
+              )}
+            >
+              <Clock className="h-[18px] w-[18px]" />
+            </span>
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Log Retention Cycle
-              </p>
-              <p className={`text-lg font-bold tabular-nums ${
-                paused ? "text-muted-foreground" : isUrgent ? "text-rose-500" : "text-foreground"
-              }`}>
-                {paused ? "PAUSED" : formatCountdown(msLeft)}
+              <p className="text-[12px] text-black/45 dark:text-white/40">{paused ? "Retention paused" : "Logs clear in"}</p>
+              <p
+                className={cn(
+                  "text-[22px] font-semibold leading-tight tracking-[-0.02em] tabular-nums",
+                  paused ? "text-black/35 dark:text-white/35" : urgent ? "text-red-600 dark:text-red-400" : "text-black dark:text-white",
+                )}
+              >
+                {formatCountdown(msLeft)}
               </p>
             </div>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <Button variant="outline" size="sm" className="gap-1.5 h-8 text-xs" onClick={handleDownload} disabled={logs.length === 0}>
-              <Download className="h-3.5 w-3.5" />
-              Download Logs
-            </Button>
+          <div className="flex items-center gap-2">
+            <button onClick={handleDownload} disabled={logs.length === 0} className={cn(headerSecondaryButton, "flex-1 sm:flex-none")}>
+              <Download className="h-3.5 w-3.5" /> Download
+            </button>
             {(showRetentionControls || isSuperadmin) && (
-              <Button
-                variant={paused ? "default" : "outline"}
-                size="sm"
-                className="gap-1.5 h-8 text-xs"
-                onClick={togglePause}
-              >
+              <button onClick={togglePause} className={cn(paused ? headerPrimaryButton : headerSecondaryButton, "flex-1 sm:flex-none")}>
                 {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
                 {paused ? "Resume" : "Pause"}
-              </Button>
+              </button>
             )}
           </div>
         </div>
-
-        <div className="space-y-1.5">
-          <Progress
-            value={progressPct}
-            className={`h-2 ${isUrgent && !paused ? "[&>div]:bg-rose-500" : "[&>div]:bg-primary"}`}
+        <div
+          className="mt-4 h-1.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]"
+          role="progressbar"
+          aria-label="Time left in this retention cycle"
+          aria-valuenow={Math.round(progressPct)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className={cn("h-full rounded-full transition-[width] duration-1000 ease-linear", paused ? "bg-black/20 dark:bg-white/25" : urgent ? "bg-red-500" : "bg-accent")}
+            style={{ width: `${progressPct}%` }}
           />
-          <div className="flex justify-between text-[10px] text-muted-foreground">
-            <span>Cycle started {new Date(cycleStart).toLocaleString()}</span>
-            <span>{paused ? "Timer paused by admin" : `Resets in ${formatCountdown(msLeft)}`}</span>
-          </div>
         </div>
-      </div>
+        <p className="mt-2 text-[11px] text-black/40 dark:text-white/35">
+          Cycle started {formatDateTime(new Date(cycleStart).toISOString())}
+          {paused && " · paused by an admin"}
+        </p>
+      </Panel>
 
-      {/* Main log viewer card */}
-      <Card>
-        <CardHeader className="pb-3 px-4 sm:px-6">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-                <FileText className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
-                Audit Logs
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm mt-0.5">
-                Immutable record of all actions {isSuperadmin ? "across the platform" : "in your organization"}
-              </CardDescription>
-            </div>
-            <Button
-              variant="outline"
-              size="icon"
-              className="shrink-0 h-8 w-8 sm:h-9 sm:w-9"
-              onClick={() => fetchLogs(true)}
-              disabled={refreshing}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${refreshing ? "animate-spin" : ""}`} />
-            </Button>
-          </div>
-        </CardHeader>
-
-        <CardContent className="space-y-4 px-3 sm:px-6">
-          {/* Filters */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-            <div className="relative sm:col-span-2 lg:col-span-2">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search logs..."
-                value={filters.search}
-                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-                className="pl-9 text-sm"
-              />
-            </div>
-            <Select value={filters.module} onValueChange={(v) => setFilters({ ...filters, module: v })}>
-              <SelectTrigger className="text-sm">
-                <Filter className="h-3.5 w-3.5 mr-2 shrink-0" />
+      {/* Log list */}
+      <Panel>
+        <div className="flex flex-col gap-2.5 border-b border-black/[0.05] px-4 py-3 sm:px-5 lg:flex-row lg:items-center dark:border-white/[0.06]">
+          <SearchField value={filters.search} onChange={(search) => setFilters((f) => ({ ...f, search }))} placeholder="Action, entity or detail" className="lg:w-64" />
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center lg:ml-auto">
+            <Select value={filters.module} onValueChange={(module) => setFilters((f) => ({ ...f, module }))}>
+              <SelectTrigger aria-label="Module" className="col-span-2 h-9 rounded-[10px] border-none bg-black/[0.05] text-[13px] sm:w-40 dark:bg-white/[0.08]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {MODULE_OPTIONS.map((o) => (
-                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <div className="grid grid-cols-2 sm:col-span-2 lg:col-span-1 gap-2">
-              <Input type="date" value={filters.dateFrom} onChange={(e) => setFilters({ ...filters, dateFrom: e.target.value })} className="text-xs" />
-              <Input type="date" value={filters.dateTo} onChange={(e) => setFilters({ ...filters, dateTo: e.target.value })} className="text-xs" />
-            </div>
+            <input
+              type="date"
+              aria-label="From"
+              value={filters.dateFrom}
+              max={filters.dateTo || undefined}
+              onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value }))}
+              className={cn(fieldClass, "sm:w-[140px]")}
+            />
+            <input
+              type="date"
+              aria-label="To"
+              value={filters.dateTo}
+              min={filters.dateFrom || undefined}
+              onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))}
+              className={cn(fieldClass, "sm:w-[140px]")}
+            />
+            <button onClick={() => fetchLogs(true)} disabled={refreshing} className={cn(headerIconButton, "hidden sm:inline-flex")} aria-label="Refresh" title="Refresh">
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+            </button>
           </div>
+        </div>
 
-          {/* Content */}
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <PremiumSpinner className="h-7 w-7" />
-            </div>
-          ) : filteredLogs.length === 0 ? (
-            <div className="text-center py-12 text-muted-foreground text-sm">
-              {filters.search || filters.module !== "all" || filters.dateFrom || filters.dateTo
-                ? "No logs match your filters"
-                : "No audit logs found"}
-            </div>
+        {filtering && (
+          <div className="flex items-center justify-between border-b border-black/[0.05] px-4 py-2 text-[12px] text-black/50 sm:px-5 dark:border-white/[0.06] dark:text-white/45">
+            <span className="tabular-nums">
+              {filteredLogs.length} of {logs.length} logs
+            </span>
+            <button onClick={() => setFilters(EMPTY_FILTERS)} className="font-medium text-accent hover:underline">
+              Clear
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex items-center justify-center py-16">
+            <PremiumSpinner className="h-6 w-6" />
+          </div>
+        ) : filteredLogs.length === 0 ? (
+          filtering ? (
+            <EmptyState icon={SearchX} title="No matches" description="No log fits these filters." />
           ) : (
-            <>
-              {/* Mobile card list */}
-              <div className="sm:hidden space-y-2">
-                {filteredLogs.map((log) => (
-                  <div key={log.id} className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge className={`text-[10px] ${getActionBadgeClass(log.action)}`}>
-                        {log.action.replace(/_/g, " ")}
-                      </Badge>
-                      <span className="text-[10px] text-muted-foreground shrink-0">
-                        {new Date(log.created_at).toLocaleDateString()}{" "}
-                        {new Date(log.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge variant="outline" className="text-[10px] capitalize">
-                        {(log.details as any)?.role || "User"}
-                      </Badge>
-                      <span className="text-[10px] text-muted-foreground capitalize">
-                        {log.entity_type.replace(/_/g, " ")}
-                      </span>
-                      {log.module && (
-                        <Badge variant="outline" className="text-[10px] capitalize">{log.module}</Badge>
-                      )}
-                    </div>
-                    {log.details && (
-                      <p className="text-[10px] text-muted-foreground truncate">
-                        {JSON.stringify(log.details)}
-                      </p>
+            <EmptyState icon={FileText} title="No activity yet" description="Actions taken in the dashboard are recorded here." />
+          )
+        ) : (
+          <>
+            <ul className={listDivider}>
+              {rows.map((log) => {
+                const role = roleOf(log.details);
+                const summary = summarise(log.details);
+                const open = expanded === log.id;
+                return (
+                  <li key={log.id}>
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(open ? null : log.id)}
+                      aria-expanded={open}
+                      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.018] sm:px-5 dark:hover:bg-white/[0.025]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <StatusPill tone={toneForAction(log.action)}>{humanise(log.action)}</StatusPill>
+                          <span className="text-[13px] font-medium text-black dark:text-white">{humanise(log.entity_type)}</span>
+                          {log.module && <span className="text-[12px] text-black/40 dark:text-white/40">in {humanise(log.module)}</span>}
+                        </div>
+                        {summary && <p className={cn("mt-1 text-[12px] text-black/50 dark:text-white/45", open ? "break-words" : "truncate")}>{summary}</p>}
+                        <p className="mt-1 text-[11px] text-black/40 tabular-nums dark:text-white/35">
+                          {formatDateTime(log.created_at)}
+                          {role && ` · ${titleCase(role)}`}
+                          {isSuperadmin && ` · actor ${log.actor_id.slice(0, 8)}`}
+                        </p>
+                      </div>
+                      <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-black/25 transition-transform duration-200 ease-apple dark:text-white/25", open && "rotate-180")} />
+                    </button>
+                    {open && (
+                      <div className="animate-rise-in px-4 pb-3 sm:px-5">
+                        <pre className="max-h-64 overflow-auto rounded-[10px] bg-black/[0.035] p-3 font-mono text-[11px] leading-relaxed text-black/70 dark:bg-white/[0.05] dark:text-white/65">
+                          {JSON.stringify({ details: log.details, entity_id: log.entity_id, actor_id: log.actor_id, ip_address: log.ip_address }, null, 2)}
+                        </pre>
+                      </div>
                     )}
-                  </div>
-                ))}
-              </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <Pager page={page} pageCount={Math.ceil(filteredLogs.length / PAGE_SIZE)} onPage={setPage} total={filteredLogs.length} pageSize={PAGE_SIZE} />
+          </>
+        )}
+      </Panel>
 
-              {/* Desktop table */}
-              <div className="hidden sm:block overflow-auto max-h-[520px] rounded-lg border border-border/50">
-                <Table>
-                  <TableHeader className="sticky top-0 bg-background z-10">
-                    <TableRow>
-                      <TableHead className="text-xs">Timestamp</TableHead>
-                      <TableHead className="text-xs">Role</TableHead>
-                      <TableHead className="text-xs">Action</TableHead>
-                      <TableHead className="text-xs">Entity</TableHead>
-                      <TableHead className="text-xs">Module</TableHead>
-                      <TableHead className="text-xs">Details</TableHead>
-                      {isSuperadmin && <TableHead className="text-xs">Actor</TableHead>}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredLogs.map((log) => (
-                      <TableRow key={log.id} className="hover:bg-muted/30">
-                        <TableCell className="text-xs whitespace-nowrap">
-                          {new Date(log.created_at).toLocaleString()}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="capitalize text-[11px]">
-                            {(log.details as any)?.role || "User"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge className={`${getActionBadgeClass(log.action)} text-[11px]`}>
-                            {log.action.replace(/_/g, " ")}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="capitalize text-sm">
-                          {log.entity_type.replace(/_/g, " ")}
-                        </TableCell>
-                        <TableCell>
-                          {log.module && (
-                            <Badge variant="outline" className="capitalize text-[11px]">
-                              {log.module}
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell className="max-w-[200px] truncate text-xs text-muted-foreground">
-                          {log.details ? JSON.stringify(log.details) : "-"}
-                        </TableCell>
-                        {isSuperadmin && (
-                          <TableCell className="text-xs">
-                            {log.actor_id.slice(0, 8)}...
-                          </TableCell>
-                        )}
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </>
-          )}
-
-          <div className="text-xs text-muted-foreground text-center pt-1">
-            Showing {filteredLogs.length} of {logs.length} logs • Immutable records
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Expiry Dialog — auto-opens when timer hits zero */}
+      {/* Opens by itself when the retention window runs out */}
       <Dialog open={showExpiredDialog} onOpenChange={() => {}}>
-        <DialogContent className="sm:max-w-md" onInteractOutside={(e) => e.preventDefault()}>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-rose-500">
-              <Clock className="h-5 w-5" />
-              72-Hour Retention Period Reached
-            </DialogTitle>
-            <DialogDescription>
-              The audit log retention window has expired. Please download a copy of your logs before they are permanently deleted and the 72-hour cycle resets.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-4 text-sm text-rose-600 dark:text-rose-400">
-            <strong>{logs.length} log entries</strong> will be permanently deleted. This action cannot be undone.
-          </div>
-
-          <DialogFooter className="flex-col sm:flex-row gap-2">
-            <Button variant="outline" className="gap-2 flex-1" onClick={handleDownload} disabled={logs.length === 0}>
-              <Download className="h-4 w-4" />
-              Download Logs (.txt)
-            </Button>
-            <Button
-              variant="destructive"
-              className="gap-2 flex-1"
-              onClick={handleDeleteAndReset}
-              disabled={deleting}
-            >
+        <DialogContent
+          sheetOnMobile
+          className="sm:max-w-[440px] dark:bg-[#1c1c1e] [&>button.absolute]:hidden"
+          style={{ fontFamily: APPLE_FONT }}
+          onInteractOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+        >
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10 text-red-600 dark:text-red-400">
+            <Clock className="h-5 w-5" />
+          </span>
+          <DialogTitle className={cn(sheetTitleClass, "mt-3 text-center")}>Time to clear the logs</DialogTitle>
+          <DialogDescription className={cn(sheetDescriptionClass, "text-center")}>
+            The 72-hour window has ended. Download a copy first: {logs.length} {logs.length === 1 ? "entry" : "entries"} will be deleted for good.
+          </DialogDescription>
+          <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+            <button onClick={handleDownload} disabled={logs.length === 0} className={cn(secondaryActionClass, "h-12 sm:flex-1")}>
+              <Download className="h-4 w-4" /> Download
+            </button>
+            <button onClick={handleDeleteAndReset} disabled={deleting} className={cn(primaryActionClass, "bg-red-600 hover:bg-red-600/90 dark:bg-red-600 dark:text-white dark:hover:bg-red-600/90 sm:flex-1")}>
               {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              Delete & Reset Timer
-            </Button>
-          </DialogFooter>
+              Delete and restart
+            </button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
