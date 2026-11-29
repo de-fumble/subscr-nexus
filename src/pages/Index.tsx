@@ -290,19 +290,6 @@ const Index = () => {
     tag: "Custom pricing",
     linkText: "Plan options"
   }];
-  const stats = [{
-    value: "99.9%",
-    label: "Uptime"
-  }, {
-    value: "50+",
-    label: "Active Businesses"
-  }, {
-    value: "₦10M+",
-    label: "Payments Processed"
-  }, {
-    value: "< 10min",
-    label: "Avg. Setup Time"
-  }];
   const howItWorks = [{
     step: "1",
     title: "Create your account",
@@ -959,21 +946,6 @@ const Index = () => {
           <p className="text-zinc-400 max-w-lg mx-auto text-sm md:text-base leading-relaxed">
             Whether you have 10 subscribers or 10,000, the platform performs the same and never asks you to upgrade.
           </p>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-8 md:gap-8 max-w-4xl mx-auto mb-14 md:mb-24">
-          {[
-            { value: "99.9%", label: "Uptime", sub: "tracked month over month" },
-            { value: "₦10M+", label: "Processed", sub: "and growing" },
-            { value: "< 3s", label: "Avg. charge time", sub: "per subscriber" },
-            { value: "3×", label: "Retry attempts", sub: "before marking failed" },
-          ].map((stat, i) => (
-            <div key={i} className="text-center">
-              <p className="text-3xl md:text-4xl font-bold text-accent mb-1">{stat.value}</p>
-              <p className="text-white text-sm font-semibold">{stat.label}</p>
-              <p className="text-zinc-500 text-xs mt-0.5">{stat.sub}</p>
-            </div>
-          ))}
         </div>
 
         {/* Recurra IQ Section */}
